@@ -1,0 +1,14 @@
+[package]
+name = "huco-rt"
+version = "0.1.0"
+edition = "2021"
+description = "HUCO's runtime as a static library, linked into programs `huco build` makes"
+
+[lib]
+name = "huco_rt"
+path = "src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+huco = { path = ".." }
+mimalloc = "0.1.52"

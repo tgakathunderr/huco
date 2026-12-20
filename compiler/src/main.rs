@@ -1,6 +1,7 @@
 //! The `huco` command.
 //!
 //!   huco run [--native] <file> [arguments...]  run a program
+//!   huco build <file> [-o <program>]          make a standalone program with LLVM
 //!   huco test <file>                           run a file's `test` blocks
 //!   huco check [--terse] <file or folder>...   report problems in HUCO files
 //!   huco parse [--terse] <file>                show the syntax tree of a file
@@ -27,13 +28,15 @@ HUCO (Human-Code) front end
 
 Usage:
   huco run [--native] <file> [arguments...]  Run a program
+  huco build <file> [-o <program>]           Make a standalone, optimized program
   huco test <file>                           Run the file's `test` blocks
   huco check [--terse] <file or folder>...   Check HUCO files for problems
   huco parse [--terse] <file>                Show how a file is understood
   huco --version
 
---native compiles the program to machine code first (much faster; not every
-         feature is supported yet).
+--native compiles the program to machine code first (much faster).
+build    compiles through LLVM (needs clang) to a program file that runs
+         without HUCO: the fastest way to run a finished program.
 --terse prints one line per problem: file:line:col: error[CODE]: message
 Set HUCO_SEED to a number to make `random number from … to …` repeatable.";
 
@@ -68,6 +71,7 @@ fn main() -> ExitCode {
             }
         }
         "check" => check(&options),
+        "build" => build(&args[1..]),
         "parse" => parse(&options),
         "--version" | "-V" => {
             println!("huco {}", env!("CARGO_PKG_VERSION"));
@@ -226,14 +230,55 @@ fn run_native(args: &[String]) -> ExitCode {
     let run = huco::native::RunInfo { src: &src, file: &name, args: args[1..].to_vec(), seed: seed_from_env() };
     match huco::native::run(&output, &info, run) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(NativeError::Unsupported(u)) => {
+        Err(e) => native_error(&e, &src, &name),
+    }
+}
+
+/// `huco build <file> [-o <program>]`: a standalone program, through LLVM.
+fn build(args: &[String]) -> ExitCode {
+    let (mut file, mut out) = (None, None);
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        match arg.as_str() {
+            "-o" => out = rest.next().map(PathBuf::from),
+            _ if file.is_none() => file = Some(PathBuf::from(arg)),
+            _ => {
+                eprintln!("`huco build` takes one file (and `-o <program>`).\n\n{USAGE}");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let Some(file) = file else {
+        eprintln!("Tell me which file to build.\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    let out = out.unwrap_or_else(|| file.with_extension(std::env::consts::EXE_EXTENSION));
+    let Some((src, output)) = load(&file) else { return ExitCode::FAILURE };
+    let (_, info) = check_program_typed(&output.program, &output.tables, &src);
+    let name = file.display().to_string();
+    match huco::native::build(&output, &info, &src, &name, &out) {
+        Ok(()) => {
+            println!("Built {}", out.display());
+            ExitCode::SUCCESS
+        }
+        Err(e) => native_error(&e, &src, &name),
+    }
+}
+
+fn native_error(e: &NativeError, src: &str, name: &str) -> ExitCode {
+    match e {
+        NativeError::Unsupported(u) => {
             let line = src[..u.span.start.min(src.len())].matches('\n').count() + 1;
             eprintln!("Native code can't compile this yet: {} (line {line} of {name}).", u.what);
             eprintln!("Run without --native to use the interpreter.");
             ExitCode::from(3)
         }
-        Err(NativeError::Codegen(msg)) => {
+        NativeError::Codegen(msg) => {
             eprintln!("Native code generation failed. This is a bug in HUCO, not in your program.\n{msg}");
+            ExitCode::FAILURE
+        }
+        NativeError::Build(msg) => {
+            eprintln!("{msg}");
             ExitCode::FAILURE
         }
     }

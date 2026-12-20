@@ -298,6 +298,13 @@ pub(super) fn all() -> Vec<RtFn> {
 }
 
 /// Copying and releasing values (used by code generation itself).
+/// Every runtime function, once each, in a fixed order. Programs `huco build`
+/// makes call the runtime through a table in this order, filled when they start.
+pub(super) fn table() -> Vec<RtFn> {
+    let mut seen = std::collections::HashSet::new();
+    all().into_iter().chain(ownership()).filter(|f| seen.insert(f.name)).collect()
+}
+
 pub(super) fn ownership() -> [RtFn; 2] {
     [
         make("rt_clone", vec![], VAL_TO_VAL, v::rt_clone as *const u8),

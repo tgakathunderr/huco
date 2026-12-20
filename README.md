@@ -68,6 +68,7 @@ Then run a program:
 |---|---|
 | `huco run <file> [arguments...]` | Run a program with the interpreter |
 | `huco run --native <file> [arguments...]` | Compile the program to machine code, then run it |
+| `huco build <file> [-o <program>]` | Build a standalone, optimized program through LLVM (needs clang) |
 | `huco test <file>` | Run the file's `test` blocks |
 | `huco check [--terse] <file or folder>...` | Check files for problems without running them |
 | `huco parse [--terse] <file>` | Show how a file is understood |
@@ -82,29 +83,31 @@ Set `HUCO_SEED` to a number to make `random number from … to …` repeatable.
 | 1. Interpreter | Lexer, parser and tree-walking interpreter | Done |
 | 2. Types | Type inference, records, lists and maps, errors explained in English | Done |
 | 3. Native code | MIR, Cranelift JIT, reference-counted runtime | Done |
-| 4. LLVM release backend | Optimizations, within about 1.2x of C | Next |
+| 4. LLVM release backend | Optimizations, within about 1.2x of C | In progress: `huco build` works |
 | 5. GPU support | `on the graphics card` loops through SPIR-V and `wgpu` | Planned |
 | 6. Tooling | Language server, formatter, packages, standard library | Planned |
 
-All 30 example programs run natively with exactly the interpreter's output, and failures report the same line and message.
+All 30 example programs run natively with exactly the interpreter's output, and failures report the same line and message. Programs made by `huco build` behave exactly like `huco run --native`.
+
+`huco build` writes the program as LLVM IR, has clang optimize it, and links it with HUCO's runtime library (`huco_rt.lib`, built alongside `huco` by `cargo build --release`). It needs [LLVM](https://llvm.org) installed; on Windows `winget install LLVM.LLVM`. clang is found on the `PATH`, in LLVM's install folder, or through `HUCO_CLANG`.
 
 ## Speed
 
-`benchmarks/run.py` times native code against reference programs written in Rust, which stands in for C. The references are built two ways: unoptimized (Phase 3's goal is within 2x) and optimized (Phase 4's goal is within about 1.2x). Each benchmark runs large enough that starting the process doesn't hide the work.
+`benchmarks/run.py` times HUCO against reference programs written in Rust, which stands in for C. `huco run --native` is measured against the unoptimized references (Phase 3's goal is within 2x), and programs made by `huco build` against the optimized ones (Phase 4's goal is within about 1.2x). Each benchmark runs large enough that starting the process doesn't hide the work.
 
-| Benchmark | vs unoptimized | vs optimized |
+| Benchmark | `run --native` vs unoptimized | `huco build` vs optimized |
 |---|---|---|
-| n-body | 1.1x | 3.6x |
-| fib | 1.4x | 2.8x |
-| binary-trees | 1.7x | 2.3x |
-| mandelbrot | 0.6x | 1.5x |
-| primes | 0.9x | 1.2x |
+| n-body | 1.4x | 5.8x |
+| fib | 1.7x | 3.5x |
+| binary-trees | 1.7x | 2.0x |
+| mandelbrot | 0.7x | 1.0x |
+| primes | 0.9x | 0.9x |
 
 Lower is better; below 1x is faster than the reference. To reproduce (needs `rustc` for the references):
 
 ```powershell
 cd benchmarks
-python run.py ..\compiler\target\release\huco --build --interpreter
+python run.py ..\compiler\target\release\huco.exe --build --interpreter
 ```
 
 ## Repository
@@ -116,4 +119,4 @@ python run.py ..\compiler\target\release\huco --build --interpreter
 | [`compiler/`](compiler/) | The `huco` tool: lexer, parser, type checker, interpreter and native backend |
 | [`benchmarks/`](benchmarks/) | Benchmark programs in HUCO, their Rust references, and the runner |
 
-The compiler's tests run with `cargo test` in `compiler/`. They cover parsing, type errors, the interpreter, and native code matching the interpreter on edge cases.
+The compiler's tests run with `cargo test` in `compiler/`. They cover parsing, type errors, the interpreter, native code matching the interpreter on edge cases, and built programs matching native runs (skipped where clang is missing).

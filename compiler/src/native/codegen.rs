@@ -637,7 +637,7 @@ impl<'a, 'b> FnGen<'a, 'b> {
 
 /// Which locals a function changes: assigned, released, passed as a `changing`
 /// input, changed in place by a prelude phrase, or the root of a changed place.
-fn written_locals(func: &Function) -> Vec<bool> {
+pub(super) fn written_locals(func: &Function) -> Vec<bool> {
     let mut written = vec![false; func.locals.len()];
     let mut mark = |o: &Operand| {
         if let Operand::Local(l) = o {
@@ -671,7 +671,7 @@ fn written_locals(func: &Function) -> Vec<bool> {
 }
 
 /// Where a field's number or Boolean sits, from the start of a record's fields.
-fn field_offset(pos: u32) -> i32 {
+pub(super) fn field_offset(pos: u32) -> i32 {
     i32::try_from(pos).unwrap_or(i32::MAX / VALUE_SIZE).saturating_mul(VALUE_SIZE).saturating_add(PAYLOAD_OFFSET)
 }
 

@@ -22,12 +22,15 @@ use crate::interp::{render_failure, Failure, MAX_CALL_DEPTH};
 use crate::token::Span;
 
 /// Set while a caught failure is on its way to its `try` handler.
-pub(crate) static FAILING: AtomicU8 = AtomicU8::new(0);
+#[export_name = "huco_failing"] // read by programs `huco build` makes
+pub static FAILING: AtomicU8 = AtomicU8::new(0);
 
 /// How many phrase calls are in progress. Compiled code keeps this up to date
 /// itself, and records each call's site in `CALL_SITES`.
-pub(crate) static CALL_DEPTH: AtomicI64 = AtomicI64::new(0);
-pub(crate) static CALL_SITES: [AtomicI64; MAX_CALL_DEPTH] = [const { AtomicI64::new(0) }; MAX_CALL_DEPTH];
+#[export_name = "huco_call_depth"]
+pub static CALL_DEPTH: AtomicI64 = AtomicI64::new(0);
+#[export_name = "huco_call_sites"]
+pub static CALL_SITES: [AtomicI64; MAX_CALL_DEPTH] = [const { AtomicI64::new(0) }; MAX_CALL_DEPTH];
 
 /// What the runtime knows about the program it runs.
 pub(crate) struct Program {
