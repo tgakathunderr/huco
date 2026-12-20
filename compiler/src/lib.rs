@@ -6,6 +6,7 @@
 
 pub mod ast;
 pub mod ast_print;
+pub mod check;
 pub mod diag;
 pub mod interp;
 pub mod keywords;

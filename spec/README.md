@@ -48,4 +48,5 @@ Layers 1 and 2 are fully specified. Layer 3 is specified except for abilities (i
 - [x] Type rules written
 - [x] 30 example programs, hand-checked for a single parse
 - [x] Machine check: the Phase 1 parser (`compiler/`) parses every example with no ambiguity (`huco check spec/examples`, plus `cargo test`)
+- [x] Type check: the Phase 2 type checker (`compiler/src/check/`) accepts every example, and `cargo test` covers each E02xx error
 - [ ] Review of open questions (each document ends with its own)

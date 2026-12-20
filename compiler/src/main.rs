@@ -11,6 +11,7 @@ use std::process::ExitCode;
 use huco::ast_print::Printer;
 use huco::diag::render;
 use huco::interp::{render_failure, Interpreter, Outcome, RunOptions};
+use huco::check::parse_and_check;
 use huco::parser::{parse_source, ParseOutput};
 
 /// The interpreter recurses for nested phrase calls, so it gets a large stack.
@@ -122,7 +123,7 @@ fn check(options: &Options) -> ExitCode {
                 continue;
             }
         };
-        let output = parse_source(&src);
+        let output = parse_and_check(&src);
         for d in &output.diagnostics {
             eprintln!("{}", render(d, &file.display().to_string(), &src, options.terse));
             if d.is_warning() { warnings += 1 } else { errors += 1 }
@@ -167,7 +168,7 @@ fn load(file: &Path) -> Option<(String, ParseOutput)> {
             return None;
         }
     };
-    let output = parse_source(&src);
+    let output = parse_and_check(&src);
     let errors: Vec<_> = output.diagnostics.iter().filter(|d| !d.is_warning()).collect();
     for d in &output.diagnostics {
         eprintln!("{}", render(d, &file.display().to_string(), &src, false));
