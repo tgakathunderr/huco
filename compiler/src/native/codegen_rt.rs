@@ -7,6 +7,7 @@ use cranelift_codegen::ir::{types, Type};
 use super::mir::{Cmp, FailKind, MTy, Rt, UpdateOp};
 use super::runtime as r;
 use super::runtime_paths as p;
+use super::runtime_records as rec;
 use super::runtime_values as v;
 
 pub(super) const I64: Type = types::I64;
@@ -146,6 +147,11 @@ fn values(rt: Rt) -> RtFn {
             with_array(make("rt_make_record_raw", consts, spec(&[], Some(I64), false), v::rt_make_record_raw as *const u8))
         }
         Rt::PathAs(t) => with_array(path_as(t)),
+        Rt::PathRecord(kinds, changed) => {
+            let consts = vec![kinds as i64, i64::from(changed)];
+            with_array(make("rt_path_record", consts, spec(&[I64], Some(I64), true), rec::rt_path_record as *const u8))
+        }
+        Rt::FieldAt(pos) => make("rt_field_at", vec![pos.into()], VAL_TO_VAL, rec::rt_field_at as *const u8),
         Rt::Item => make("rt_item", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item as *const u8),
         Rt::ItemInt => make("rt_item_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int as *const u8),
         Rt::ItemIntAs(t) => item_as(t),
@@ -265,6 +271,8 @@ pub(super) fn all() -> Vec<RtFn> {
         Rt::PathAs(MTy::Dec),
         Rt::PathAs(MTy::Bool),
         Rt::PathAs(MTy::Val),
+        Rt::PathRecord(0, false),
+        Rt::FieldAt(0),
         Rt::Item,
         Rt::ItemInt,
         Rt::ItemIntAs(MTy::Int),

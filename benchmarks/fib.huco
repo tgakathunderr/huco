@@ -1,6 +1,10 @@
 -- Benchmark: naive recursive Fibonacci (phrase calls and Integer arithmetic).
+-- The argument is n (default 32).
 to find fib of n (Integer), giving Integer:
     if n is less than 2: return n
     return fib of (n minus 1) plus fib of (n minus 2)
 
-say fib of 32
+set n to 32
+for each word in command-line arguments:
+    set n to word as Integer or else n
+say fib of n

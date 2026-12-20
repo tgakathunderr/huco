@@ -7,7 +7,8 @@
 use std::collections::HashMap;
 
 use super::mir::{Block, BlockId, FuncId, Function, Inst, Local, MTy, Module, Operand, Rt, Rvalue, Shape, Site, Terminator, UnOp};
-use crate::ast::{Block as AstBlock, ChoiceOption, Ident, Item, PatPart, PhraseDef, PhraseKind, Program, RecordDef, Stmt, Type};
+use super::lower_alias::RecordAlias;
+use crate::ast::{Block as AstBlock, ChoiceOption, Ident, Item, PatPart, PhraseDef, PhraseKind, Program, RecordDef, Stmt, StmtKind, Type};
 use crate::check::types::Ty;
 use crate::check::TypeInfo;
 use crate::parser::Tables;
@@ -235,6 +236,8 @@ pub(crate) struct FnLower<'a, 'p> {
     pub func: Function,
     cur: BlockId,
     scopes: Vec<HashMap<String, (Local, MTy)>>,
+    /// Names made by `let` that read a path in place (see `alias`), per scope.
+    aliases: Vec<HashMap<String, RecordAlias>>,
     pub loops: Vec<LoopTargets>,
     pub kind: Option<PhraseKind>,
     /// The handler blocks of the `try`s open here, innermost last.
@@ -255,6 +258,7 @@ impl<'a, 'p> FnLower<'a, 'p> {
             func,
             cur: BlockId(0),
             scopes: vec![HashMap::new()],
+            aliases: vec![HashMap::new()],
             loops: Vec::new(),
             kind,
             handlers: Vec::new(),
@@ -375,6 +379,22 @@ impl<'a, 'p> FnLower<'a, 'p> {
         self.scopes.iter().rev().find_map(|s| s.get(name).copied())
     }
 
+    pub fn define_alias(&mut self, name: &str, alias: RecordAlias) {
+        if let Some(scope) = self.aliases.last_mut() {
+            scope.insert(name.to_string(), alias);
+        }
+    }
+
+    /// The record a `let` name points to, if it is one (see `alias`).
+    pub fn alias(&self, name: &str) -> Option<&RecordAlias> {
+        self.aliases.iter().rev().find_map(|s| s.get(name))
+    }
+
+    /// Every `let` name that points into a record, innermost first.
+    pub fn aliases_in_scope(&self) -> impl Iterator<Item = &RecordAlias> {
+        self.aliases.iter().rev().flat_map(HashMap::values)
+    }
+
     /// A variable in the innermost scope only.
     pub fn lookup_here(&self, name: &str) -> Option<(Local, MTy)> {
         self.scopes.last().and_then(|s| s.get(name).copied())
@@ -400,10 +420,12 @@ impl<'a, 'p> FnLower<'a, 'p> {
 
     pub fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
+        self.aliases.push(HashMap::new());
     }
 
     pub fn pop_scope(&mut self) {
         self.scopes.pop();
+        self.aliases.pop();
     }
 
     pub fn scoped(&mut self, block: &AstBlock) -> L<()> {
@@ -414,7 +436,15 @@ impl<'a, 'p> FnLower<'a, 'p> {
     }
 
     pub fn block(&mut self, block: &AstBlock) -> L<()> {
-        block.iter().try_for_each(|s| self.stmt(s))
+        for (i, s) in block.iter().enumerate() {
+            if let StmtKind::Let { name, value, .. } = &s.kind {
+                if self.alias_let(name, value, &block[i + 1..], s.span)? {
+                    continue;
+                }
+            }
+            self.stmt(s)?;
+        }
+        Ok(())
     }
 
     /// Lowers one statement, then releases the temporaries it made.

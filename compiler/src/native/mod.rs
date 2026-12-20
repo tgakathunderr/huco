@@ -1,9 +1,11 @@
 //! Phase 3: native code (research §6). Checked HUCO is lowered to MIR, compiled
 //! to machine code with Cranelift and run in memory.
 
+mod alias;
 mod codegen;
 mod codegen_rt;
 mod lower;
+mod lower_alias;
 mod lower_call;
 mod lower_expr;
 mod lower_flow;
@@ -11,6 +13,7 @@ mod lower_stmt;
 pub mod mir;
 mod runtime;
 mod runtime_paths;
+mod runtime_records;
 mod runtime_values;
 
 pub use lower::{lower_program, Unsupported};

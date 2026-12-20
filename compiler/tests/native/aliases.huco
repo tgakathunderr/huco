@@ -1,0 +1,58 @@
+-- `let` names and loop variables that point into a list of records instead of
+-- copying: native code must behave exactly like the interpreter's copies.
+a Ball has:
+    an x (Decimal)
+    a vx (Decimal)
+    a hits (Integer)
+    a live (Boolean)
+    a name (Text)
+
+to step balls (changing list of Ball) by dt (Decimal):
+    for each i from 1 to length of balls:
+        let left be item i of balls
+        for each j from i plus 1 to length of balls:
+            let right be item j of balls
+            let gap be x of right minus x of left
+            subtract gap times dt from vx of item i of balls
+            add gap times dt to vx of item j of balls
+            add 1 to hits of item j of balls
+    for each ball in balls, with position p:
+        set x of item p of balls to x of ball plus vx of ball times dt
+        if hits of ball is more than 2:
+            set live of item p of balls to false
+
+to find total of balls (list of Ball), giving Decimal:
+    set sum to 0.0
+    for each ball in balls:
+        if live of ball:
+            add x of ball to sum
+    return sum
+
+set one to a new Ball with x 0, vx 1.0, hits 0, live true and name "one"
+set two to a new Ball with x 2.5, vx 0.0, hits 0, live true and name "two"
+set three to a new Ball with x 4.0, vx -1.0, hits 0, live true and name "three"
+set balls to a list of one, two and three
+set saved to balls
+
+repeat 3 times:
+    step balls by 0.5
+say total of balls
+for each ball in balls:
+    say "{name of ball}: {x of ball} {vx of ball} {hits of ball} {live of ball}"
+
+-- The copies made before the changes keep their old values.
+say total of saved
+say x of one
+
+-- A read before a change of the same field sees the old value; a read after it
+-- (in a later statement) the new one, through a copy.
+let first be item 1 of balls
+set x of item 1 of balls to x of first plus 100.0
+say x of item 1 of balls
+let again be item 1 of balls
+add 1.0 to x of item 1 of balls
+say x of again
+
+-- A missing item stops the program at the `let`.
+let missing be item 9 of balls
+say x of missing

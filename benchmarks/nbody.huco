@@ -1,4 +1,4 @@
--- Benchmark: n-body. The Sun and four planets orbit for 10,000 steps
+-- Benchmark: n-body. The Sun and four planets orbit for a number of steps (default 10,000)
 -- (Decimal arithmetic on a list of records, changed through a `changing` input).
 a Body has:
     an x (Decimal)
@@ -75,7 +75,10 @@ set vx of item 1 of bodies to -px divided by solar-mass
 set vy of item 1 of bodies to -py divided by solar-mass
 set vz of item 1 of bodies to -pz divided by solar-mass
 
+set steps to 10000
+for each word in command-line arguments:
+    set steps to word as Integer or else steps
 say energy of bodies
-repeat 10000 times:
+repeat steps times:
     advance bodies by 0.01
 say energy of bodies

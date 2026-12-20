@@ -105,6 +105,9 @@ impl FnLower<'_, '_> {
                 }
             }
             ExprKind::Field { name, of } | ExprKind::Possessive { of, name } => {
+                if let Some(read) = self.alias_read(e, span) {
+                    return Ok(read);
+                }
                 let r = self.expr_as(of, MTy::Val)?;
                 let id = self.lw.text(&name.name);
                 let position = self.field_position(self.lw.info.expr(of.span), &name.name);

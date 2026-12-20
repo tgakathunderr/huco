@@ -77,7 +77,7 @@ impl FnLower<'_, '_> {
     }
 
     /// A counter from 0 below `n`; `each` runs at the start of every iteration.
-    fn counted(&mut self, n: Operand, body: &AstBlock, each: impl FnOnce(&mut Self, Local) -> L<()>) -> L<()> {
+    pub(crate) fn counted(&mut self, n: Operand, body: &AstBlock, each: impl FnOnce(&mut Self, Local) -> L<()>) -> L<()> {
         let i = self.new_local(MTy::Int);
         self.emit(Inst::Assign(i, Rvalue::Use(Operand::Int(0))));
         let (head, inside, next, exit) = (self.new_block(), self.new_block(), self.new_block(), self.new_block());
@@ -106,6 +106,9 @@ impl FnLower<'_, '_> {
 
     /// `for each x in xs` goes through a copy of the items as they were at the start.
     fn for_each(&mut self, var: &Ident, iter: &Expr, position: Option<&Ident>, body: &AstBlock) -> L<()> {
+        if self.alias_loop(var, iter, position, body)? {
+            return Ok(());
+        }
         let c = self.expr_as(iter, MTy::Val)?;
         let items = self.rt_value(Rt::Iter, vec![c], MTy::Val, iter.span);
         let n = self.rt_value(Rt::Len, vec![items], MTy::Int, iter.span);

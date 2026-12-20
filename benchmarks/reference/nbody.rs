@@ -1,4 +1,4 @@
-//! Reference for nbody.huco: the Sun and four planets for 10,000 steps.
+//! Reference for nbody.huco: the Sun and four planets for a number of steps (default 10,000).
 use std::f64::consts::PI;
 
 #[derive(Clone, Copy)]
@@ -66,8 +66,13 @@ fn main() {
     b[0].vy = -py / SOLAR_MASS;
     b[0].vz = -pz / SOLAR_MASS;
     println!("{:.17}", energy(&b));
-    for _ in 0..std::hint::black_box(10_000) {
+    for _ in 0..size(10_000) {
         advance(&mut b, 0.01);
     }
     println!("{:.17}", energy(&b));
+}
+
+/// The size given after the program name, or `default`.
+fn size(default: i64) -> i64 {
+    std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(default)
 }

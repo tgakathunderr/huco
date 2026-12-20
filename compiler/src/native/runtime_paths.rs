@@ -42,7 +42,7 @@ fn list_index(position: i64, len: usize) -> Option<usize> {
 }
 
 /// One step for reading, when it is a common one; `None` means "take the slow way".
-fn step<'a>(at: &'a Value, pair: &[i64]) -> Option<&'a Value> {
+pub(super) fn step<'a>(at: &'a Value, pair: &[i64]) -> Option<&'a Value> {
     match (pair[0], at) {
         (2, Value::List(xs)) => list_index(pair[1], xs.len()).map(|i| &xs[i]),
         (0, Value::List(xs)) => match v(pair[1]) {
@@ -73,7 +73,7 @@ fn read(root: i64, ptr: i64, len: i64, site: i64) -> Option<Value> {
 }
 
 /// The rest of a path, taken with the interpreter's code (text, maps, failures).
-fn read_slowly<'s>(
+pub(super) fn read_slowly<'s>(
     mut at: Value,
     first: &'s [i64],
     rest: impl Iterator<Item = &'s [i64]>,
@@ -132,7 +132,7 @@ fn fast_step(at: &Value, pair: &[i64]) -> Option<Fast> {
 
 /// Follows a path for changing what is at its end; `create` adds a missing map key
 /// at the last step. Values shared with another variable are copied on the way.
-fn walk_mut<'a>(root: &'a mut Value, raw: &[i64], create: bool) -> Result<&'a mut Value, String> {
+pub(super) fn walk_mut<'a>(root: &'a mut Value, raw: &[i64], create: bool) -> Result<&'a mut Value, String> {
     let mut slot = root;
     let last = (raw.len() / 2).saturating_sub(1);
     for (i, pair) in raw.chunks_exact(2).enumerate() {

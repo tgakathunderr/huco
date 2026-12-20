@@ -11,6 +11,7 @@ use crate::token::Span;
 /// (2, whole-number index). A field's payload is its name's text id plus
 /// (position + 1) << 32 when the record type is known. `ty` is the checked type at
 /// the end of the path, where it is known.
+#[derive(Clone)]
 pub(crate) struct Path {
     pub root: Local,
     pub root_ty: MTy,
@@ -75,6 +76,9 @@ impl FnLower<'_, '_> {
             self.store(local, lt, v, t);
             return Ok(());
         }
+        if self.alias_change(place, UpdateOp::Set, v, t, span) {
+            return Ok(());
+        }
         let path = self.place_path(place)?;
         self.update(UpdateOp::Set, &path, v, t, span)
     }
@@ -86,6 +90,9 @@ impl FnLower<'_, '_> {
             if let Some((local, lt @ (MTy::Int | MTy::Dec))) = self.lookup(&id.name) {
                 return self.change_number(local, lt, v, t, op, span, id);
             }
+        }
+        if self.alias_change(target, op, v, t, span) {
+            return Ok(());
         }
         let path = self.place_path(target)?;
         self.update(op, &path, v, t, span)

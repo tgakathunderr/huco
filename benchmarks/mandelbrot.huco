@@ -1,5 +1,9 @@
--- Benchmark: points of a 600x600 grid inside the Mandelbrot set (Decimal arithmetic).
-set size to 600
+-- Benchmark: points of a square grid (default 600 wide) inside the Mandelbrot set
+-- (Decimal arithmetic).
+set width to 600
+for each word in command-line arguments:
+    set width to word as Integer or else width
+set size to width as Decimal
 set inside to 0
 for each py from 0 to size minus 1:
     for each px from 0 to size minus 1:

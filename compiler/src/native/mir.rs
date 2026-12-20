@@ -185,6 +185,12 @@ pub enum Rt {
     MakeRecordRaw(u32, u64),
     /// The value at the end of a path from a variable, as a machine value of this type.
     PathAs(MTy),
+    /// Makes the record at the end of a path from a variable (and everything on the
+    /// way) unshared when the flag says the scope changes it, checks the fields hold
+    /// the kinds given (2 bits a field), and gives a pointer to them (see `alias`).
+    PathRecord(u64, bool),
+    /// A copy of the field at this position, from a pointer to a record's fields.
+    FieldAt(u32),
     Item,
     ItemInt,
     /// An item at a whole-number position, given as a machine value of this type.
@@ -227,6 +233,8 @@ pub enum Rvalue {
     Runtime(Rt, Vec<Operand>, Site),
     /// A runtime function that also takes an array of values (items, steps, arguments).
     RuntimeArray(Rt, Vec<Operand>, Vec<Operand>, Site),
+    /// A number or Boolean field read straight from a pointer to a record's fields.
+    LoadField(Operand, u32, MTy),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -238,6 +246,8 @@ pub enum Inst {
     Drop(Local),
     /// After a phrase call: if it failed inside a `try`, go to the handler.
     UnwindIfFailing,
+    /// Writes a number or Boolean field through a pointer to a record's fields.
+    StoreField(Operand, u32, MTy, Operand),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -316,6 +326,7 @@ impl fmt::Display for Rvalue {
             Rvalue::Checked(op, a, b, s) => write!(f, "{op:?}({a}, {b}) @{}", s.0),
             Rvalue::Call(id, args) => write!(f, "call f{}({args:?})", id.0),
             Rvalue::Runtime(rt, args, s) => write!(f, "rt {rt:?}({}) @{}", operands(args), s.0),
+            Rvalue::LoadField(p, pos, t) => write!(f, "load {t:?} field {pos} of {p}"),
             Rvalue::RuntimeArray(rt, args, items, s) => {
                 write!(f, "rt {rt:?}({}; [{}]) @{}", operands(args), operands(items), s.0)
             }

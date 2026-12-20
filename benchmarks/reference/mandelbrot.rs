@@ -1,6 +1,6 @@
-//! Reference for mandelbrot.huco: points of a 600x600 grid inside the set.
+//! Reference for mandelbrot.huco: points of a square grid (default 600 wide) inside the set.
 fn main() {
-    let size = std::hint::black_box(600_i64);
+    let size = size(600);
     let mut inside = 0;
     for py in 0..size {
         for px in 0..size {
@@ -19,4 +19,9 @@ fn main() {
         }
     }
     println!("{inside}");
+}
+
+/// The size given after the program name, or `default`.
+fn size(default: i64) -> i64 {
+    std::env::args().nth(1).and_then(|a| a.parse().ok()).unwrap_or(default)
 }

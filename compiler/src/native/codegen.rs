@@ -29,6 +29,7 @@ use cranelift_module::{default_libcall_names, FuncId as ClFuncId, Linkage, Modul
 use super::codegen_rt::{all, ownership, rt_fn, RtFn, F64, I64, I8};
 use super::mir::{Arg, BinOp, Block, CheckedOp, Cmp, FailKind, Function, Inst, MTy, Module, Operand, Rt, Rvalue, Terminator, UnOp};
 use super::runtime::{CALL_DEPTH, CALL_SITES, FAILING};
+use crate::interp::value::{PAYLOAD_OFFSET, VALUE_SIZE};
 use crate::interp::MAX_CALL_DEPTH;
 
 fn cl_type(t: MTy) -> Type {
@@ -309,6 +310,10 @@ impl<'a, 'b> FnGen<'a, 'b> {
                     self.rvalue(rv);
                 }
                 Inst::Drop(l) => self.drop_local(l.0 as usize),
+                Inst::StoreField(fields, pos, _, value) => {
+                    let (base, v) = (self.operand(*fields), self.operand(*value));
+                    self.b.ins().store(MemFlagsData::trusted(), v, base, field_offset(*pos));
+                }
                 Inst::UnwindIfFailing => {
                     if self.catches {
                         self.check_failing();
@@ -432,6 +437,10 @@ impl<'a, 'b> FnGen<'a, 'b> {
             Rvalue::Call(id, args) => return self.call(id.0 as usize, args),
             Rvalue::Runtime(r, args, site) => return self.runtime(*r, args, &[], site.0),
             Rvalue::RuntimeArray(r, args, items, site) => return self.runtime(*r, args, items, site.0),
+            Rvalue::LoadField(fields, pos, t) => {
+                let base = self.operand(*fields);
+                self.b.ins().load(cl_type(*t), MemFlagsData::trusted(), base, field_offset(*pos))
+            }
         })
     }
 
@@ -655,10 +664,15 @@ fn written_locals(func: &Function) -> Vec<bool> {
             }
             Inst::Drop(l) => mark(&Operand::Local(*l)),
             Inst::Do(rv) => rvalue(rv, &mut mark),
-            Inst::UnwindIfFailing => {}
+            Inst::UnwindIfFailing | Inst::StoreField(..) => {}
         }
     }
     written
+}
+
+/// Where a field's number or Boolean sits, from the start of a record's fields.
+fn field_offset(pos: u32) -> i32 {
+    i32::try_from(pos).unwrap_or(i32::MAX / VALUE_SIZE).saturating_mul(VALUE_SIZE).saturating_add(PAYLOAD_OFFSET)
 }
 
 fn int_cc(c: Cmp) -> IntCC {

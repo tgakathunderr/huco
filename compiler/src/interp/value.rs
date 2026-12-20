@@ -7,7 +7,11 @@
 use std::cmp::Ordering;
 use std::rc::Rc;
 
+/// A HUCO value. The layout is fixed (`repr(C, u8)`: a tag byte, then the payload
+/// at `PAYLOAD_OFFSET`) because native code reads and writes the numbers and
+/// Booleans held in record fields directly.
 #[derive(Clone, Debug)]
+#[repr(C, u8)]
 pub enum Value {
     Int(i64),
     Dec(f64),
@@ -22,6 +26,12 @@ pub enum Value {
     /// A record, or a choice option (plain or carrying fields).
     Record(Rc<RecordValue>),
 }
+
+/// Where a value's payload (the number or Boolean) starts, for native code.
+pub const PAYLOAD_OFFSET: i32 = 8;
+
+/// The size of one value, the step between record fields, for native code.
+pub const VALUE_SIZE: i32 = std::mem::size_of::<Value>() as i32;
 
 /// What every value of one record type (or choice option) shares: its names.
 #[derive(Debug, PartialEq)]
@@ -245,5 +255,25 @@ mod tests {
         assert_eq!(Value::Int(2), Value::Dec(2.0));
         let set = |xs: &[i64]| Value::Set(Rc::new(xs.iter().map(|&i| Value::Int(i)).collect()));
         assert_eq!(set(&[1, 2]), set(&[2, 1]));
+    }
+}
+
+#[cfg(test)]
+mod layout_tests {
+    use super::{Value, PAYLOAD_OFFSET, VALUE_SIZE};
+
+    fn payload<T: Copy>(v: &Value) -> T {
+        let base = std::ptr::from_ref(v).cast::<u8>();
+        // SAFETY: `Value` is `repr(C, u8)`, so every variant's payload starts at
+        // PAYLOAD_OFFSET; the caller reads the type the variant holds.
+        unsafe { base.add(PAYLOAD_OFFSET as usize).cast::<T>().read() }
+    }
+
+    #[test]
+    fn numbers_and_booleans_sit_at_the_payload_offset() {
+        assert_eq!(payload::<f64>(&Value::Dec(1.5)), 1.5);
+        assert_eq!(payload::<i64>(&Value::Int(-7)), -7);
+        assert_eq!(payload::<u8>(&Value::Bool(true)), 1);
+        assert_eq!(VALUE_SIZE, 24);
     }
 }
