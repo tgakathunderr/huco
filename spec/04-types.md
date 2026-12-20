@@ -141,7 +141,9 @@ Every type has a text form used by `say`, `write`, `followed by`, interpolation 
 - `remainder of a and b` has the sign of `a` (like C and Rust); `quotient of` truncates toward zero.
 - Decimal arithmetic otherwise follows IEEE 754, including infinities produced by overflow.
 
-**Layer 4 outline (not specified yet):** an `unchecked:` block in which Integer arithmetic wraps and Decimal division by zero follows IEEE; `in place` hints; fixed-size arrays; explicit SIMD types; layout control for records.
+**Layer 4 outline (not specified yet):** an `unchecked:` block in which Integer arithmetic wraps and Decimal division by zero follows IEEE; `in place` hints; fixed-size arrays; explicit SIMD types; layout control for records; GPU tuning and a 32-bit `Single` type.
+
+**GPU loops (Layer 3, not specified yet):** `on the graphics card, for each … :` runs a loop's iterations as a GPU kernel. Its rules (independent iterations, numeric types only, failures raised when the loop ends, a CPU fallback) are outlined in research/HUCO_Research.md §5.1 and will be specified before Phase 5.
 
 ## 4.11 Memory model summary
 

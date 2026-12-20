@@ -112,11 +112,39 @@ English costs nothing once parsing is done. What makes a language slow is **dyna
 | Memory: reference counting with compile-time elision (as in Swift, Koka/Perceus, Lobster), plus value types | Memory is freed predictably with no GC pauses, and the user never thinks about ownership. A Rust-style borrow checker would ruin the "plain English" promise |
 | Fast built-in collections (`list`, `map`, `set`, `text`) written in the runtime | Common operations stay quick |
 | Concurrency: `do these at the same time:` blocks on a work-stealing thread pool | Uses multiple cores without exposing threads |
+| **GPU support**: `on the graphics card, for each …:` loops compile to GPU kernels (§5.1) | Data-parallel work (images, simulations, machine learning) runs on thousands of GPU cores without writing a shader language |
 | C interop (`use the C function ...`) | Instant access to existing libraries |
 
 Measured backend trade-offs for reference: Zig's self-hosted x86 backend compiles 5 to 20 times faster than LLVM but produces code 1.5 to 3 times slower. Wasmtime's Cranelift output was within about 10% of LLVM on CoreMark while compiling about 10 times faster. In a 2024 query-compilation study (CGO), Cranelift matched unoptimized LLVM on runtime. This is why Cranelift is the right choice for debug builds and LLVM for release builds.
 
 **Compile speed** (a language people actually use must compile quickly): a hand-written lexer and parser, a parallel per-file front end, incremental compilation keyed on a hash of each file, and Cranelift in debug builds. Target: under 1 second to rebuild a 10,000-line project after a one-line change.
+
+### 5.1 GPU support
+
+GPUs are where the speed is for data-parallel work: image processing, physics, statistics, machine learning. Today that means learning CUDA, a shader language or a Python library with its own rules. HUCO makes it one sentence, with the same safety as the rest of the language.
+
+```huco
+set brightened to a copy of pixels
+on the graphics card, for each pixel in brightened, with position p:
+    set item p of brightened to smaller of (pixel times 1.2) and 1.0
+
+set total to sum of readings on the graphics card
+```
+
+**Design:**
+
+| Concern | Decision |
+|---|---|
+| How it is written | `on the graphics card, for each … :` (a loop whose iterations run on the GPU) and `… on the graphics card` after a whole-list prelude phrase (`sum of`, `largest in`, `sorted copy of`, `map`-style phrases). Layer 3; Layer 4 adds tuning (workgroup size, fast-math, keeping data on the GPU between steps) |
+| What a GPU loop may do | Read any variable; change only the item at its own position of lists declared before the loop, and its own local variables. Numbers, Booleans, records of numbers and fixed-size arrays only: no text, no growing lists, no recursion, no `say`. Each iteration must be independent, like `do these at the same time` (E0215), so results never depend on timing |
+| Checking | The type checker rejects anything that can't run on a GPU, with an English reason ("Text can't be used on the graphics card"). A program that checks will run |
+| Numbers | Integer and Decimal work as everywhere else. Many GPUs are far faster with 32-bit floats, so Layer 4 adds a `Single` type (32-bit decimal); it is never chosen silently |
+| Failures | Overflow and division by zero still fail. The GPU records the first failure and the loop raises it when it ends, so `try` works as usual |
+| Data movement | Automatic. A list is copied to the GPU when a GPU loop needs it and copied back only when the CPU next reads it, so chains of GPU steps don't pay for copies in between |
+| No GPU present | The same loop runs on the CPU thread pool with the same results, so programs work everywhere and tests can run in CI |
+| Compiler route | MIR → **SPIR-V** for Vulkan, which runs on NVIDIA, AMD, Intel and mobile GPUs, and on macOS through MoltenVK. WGSL is generated from the same output for the browser playground (WebGPU). An optional **NVIDIA PTX** route through LLVM's NVPTX target comes later for CUDA-only hardware. Runtime: the `wgpu` crate (one API over Vulkan, Metal, DirectX 12 and WebGPU) |
+
+**Prior art and what it teaches:** Futhark (a functional language compiled to fast GPU code: restricting what a GPU loop may do is what makes it safe and fast); Julia's CUDA.jl and KernelAbstractions (one loop body can target CPU and several GPU vendors); Taichi (the "decorate a loop, it runs on the GPU" model that non-experts use successfully); Mojo (GPU kernels in a general-purpose language); rust-gpu (SPIR-V from a Rust-like compiler, so the route is proven).
 
 ## 6. Compiler architecture
 
@@ -136,7 +164,8 @@ Measured backend trade-offs for reference: Zig's self-hosted x86 backend compile
  [HIR → MIR]  a simple SSA-like IR; RC insertion + elision, inlining
      │
      ├──► Cranelift  →  debug binary (fast compile)
-     └──► LLVM       →  release binary (fast code)
+     ├──► LLVM       →  release binary (fast code)
+     └──► SPIR-V     →  GPU kernels for `on the graphics card` loops (§5.1)
                       (later: WASM target for the browser playground)
 ```
 
@@ -160,8 +189,11 @@ Measured backend trade-offs for reference: Zig's self-hosted x86 backend compile
 | **2. Types** | HM inference, records, lists and maps, phrase functions | Type errors are explained in English |
 | **3. Native code** | MIR, then Cranelift; runtime with RC and collections | Benchmarks (fib, n-body, binary-trees) within 2x of C in debug |
 | **4. LLVM release backend** | Optimizations, RC elision | Within about 1.2x of C on the benchmarks |
-| **5. Tooling** | LSP, formatter, package manager, standard library (files, HTTP, JSON) | Someone can build a small web service in HUCO |
-| **6. Self-host / ecosystem** | Compiler partly in HUCO, C interop, concurrency | — |
+| **5. GPU support** | `on the graphics card` loops and GPU prelude phrases; GPU restrictions in the type checker; SPIR-V backend with the `wgpu` runtime; automatic data movement; CPU fallback | A Mandelbrot render, an n-body simulation and a matrix multiply run on NVIDIA, AMD and Intel GPUs, at least 10x faster than the CPU version on large inputs, with identical results on the CPU fallback |
+| **6. Tooling** | LSP, formatter, package manager, standard library (files, HTTP, JSON) | Someone can build a small web service in HUCO |
+| **7. Self-host / ecosystem** | Compiler partly in HUCO, C interop, concurrency, optional CUDA (PTX) backend | — |
+
+Status: Phases 0, 1 and 2 are done (spec, interpreter, type checker). GPU support comes after the native backends because it reuses their MIR.
 
 Phase 1 is deliberately an interpreter. It is the cheapest way to find out whether the *syntax* works before spending effort on code generation.
 
@@ -171,7 +203,8 @@ Phase 1 is deliberately an interpreter. It is the cheapest way to find out wheth
 2. **Wordiness.** Long programs in English get tiring to read (COBOL's problem). Mitigation: allow symbols in arithmetic, keep the canonical forms short, and test on real programs, not snippets.
 3. **"Looks right, won't compile."** Mitigation: invest in error recovery, the LSP and suggestions. This decides whether HUCO succeeds.
 4. **Scope.** A whole language plus its tooling is years of work. Mitigation: the phases above, each producing something usable.
-5. **English only.** Phrase tables could later support other human languages (as Plain English's Spanish fork, "Español Llano", did), but not in version 1.
+5. **GPU portability.** Vendors differ in features and float behaviour. Mitigation: target the common SPIR-V/Vulkan subset through `wgpu`, keep the CPU fallback as the reference result, and test the GPU benchmarks on all three major vendors in CI.
+6. **English only.** Phrase tables could later support other human languages (as Plain English's Spanish fork, "Español Llano", did), but not in version 1.
 
 ## 9. Decisions
 
@@ -183,8 +216,8 @@ One language serves both, built in **layers**. Beginners never see the upper lay
 |---|---|---|
 | **1. Core** | Anyone, from the first lesson | `set`, `say`, `if`/`otherwise`, `repeat`, `for each`, lists, text, phrase functions. No types written anywhere |
 | **2. Structure** | Growing programmers | Records (`a Person has:`), modules (`use geometry`), error handling (`try` / `if it fails`), tests (`check that ...`) |
-| **3. Professional** | Experienced developers | Optional type annotations (`set count (an Integer) to 0`), generics (`a list of any Thing`), interfaces, `do these at the same time:` concurrency, C interop, packages |
-| **4. Performance** | Speed-critical code | `unchecked:` blocks, `in place` updates, inline hints, a profiler |
+| **3. Professional** | Experienced developers | Optional type annotations (`set count (an Integer) to 0`), generics (`a list of any Thing`), interfaces, `do these at the same time:` concurrency, `on the graphics card` GPU loops, C interop, packages |
+| **4. Performance** | Speed-critical code | `unchecked:` blocks, `in place` updates, inline hints, a profiler, GPU tuning and the 32-bit `Single` type |
 
 How each design choice serves both audiences:
 
@@ -202,6 +235,7 @@ How each design choice serves both audiences:
 | Full stops? | **Optional.** A line break ends a sentence; a full stop is allowed and kept by the formatter if the file uses it | Beginners write natural sentences; professionals skip the noise |
 | Symbol operators? | **Allowed in arithmetic and comparisons** (`+ - * / < >`), with word forms as equals | See 9.1 |
 | Memory model? | **Reference counting with compile-time elision, plus value types** | No GC pauses (professionals) and no ownership rules (beginners) |
+| GPU support? | **Yes: restricted, checked data-parallel loops compiled to SPIR-V, with a CPU fallback** | One sentence to use the GPU (beginners); near-hand-written kernel speed on every vendor (professionals) |
 
 These can still change once Phase 1 user tests are done.
 
