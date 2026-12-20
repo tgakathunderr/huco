@@ -8,8 +8,9 @@ use super::codegen_rt::table;
 use super::lower::lower_program;
 use super::{install, runtime, RunInfo};
 
-/// The runtime's globals compiled programs read and write by name.
-pub use super::runtime::{CALL_DEPTH, CALL_SITES, FAILING};
+/// The runtime's global compiled programs read by name: whether a failure is on
+/// its way to a `try` handler.
+pub use super::runtime::FAILING;
 use crate::check::check_program_typed;
 use crate::parser::parse_source;
 

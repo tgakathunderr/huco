@@ -484,6 +484,74 @@ impl Scan<'_> {
     }
 }
 
+/// A name no program can use, for the view's stand-in alias.
+const VIEW_ALIAS: &str = " view";
+const VIEW_POSITION: &str = " view position";
+
+/// Whether a loop can read the records of the list in `root` through a view made
+/// before it (see `lower_alias`): a pointer to each record's fields, made once.
+/// That is the check for a `let` pointing at one item, over the whole loop, for an
+/// item no statement names: nothing in the loop may copy, replace or resize any
+/// item or the list. Gives whether the loop changes the list's records.
+pub(crate) fn view_for(root: &str, region: &[Stmt], known: &dyn Known) -> Option<bool> {
+    let key = Key { root: root.to_string(), steps: vec![Step::Item(Index::Var(VIEW_POSITION.to_string()))] };
+    alias_at(VIEW_ALIAS, key, region, known).map(|found| found.changed)
+}
+
+/// The lists `let name be item i of list` reads from, anywhere in `region`, with
+/// one such `let`'s value for each.
+pub(crate) fn item_lets(region: &[Stmt]) -> Vec<(String, &Expr)> {
+    let mut found: Vec<(String, &Expr)> = Vec::new();
+    for stmt in region {
+        if let StmtKind::Let { value, .. } = &stmt.kind {
+            if let ExprKind::Item { of, .. } = &value.kind {
+                if let ExprKind::Name(root) = &of.kind {
+                    if !found.iter().any(|(r, _)| r == root) {
+                        found.push((root.clone(), value));
+                    }
+                }
+            }
+        }
+        for block in nested_blocks(stmt) {
+            for (root, value) in item_lets(block) {
+                if !found.iter().any(|(r, _)| *r == root) {
+                    found.push((root, value));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// The blocks inside a statement.
+fn nested_blocks(stmt: &Stmt) -> Vec<&[Stmt]> {
+    match &stmt.kind {
+        StmtKind::If { branches, otherwise } => {
+            branches.iter().map(|b| b.body.as_slice()).chain(otherwise.iter().map(Vec::as_slice)).collect()
+        }
+        StmtKind::While { body, .. }
+        | StmtKind::RepeatTimes { body, .. }
+        | StmtKind::RepeatForever { body }
+        | StmtKind::ForEach { body, .. }
+        | StmtKind::ForEachPair { body, .. }
+        | StmtKind::ForRange { body, .. } => vec![body.as_slice()],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a statement is a loop.
+pub(crate) fn is_loop(stmt: &Stmt) -> bool {
+    matches!(
+        stmt.kind,
+        StmtKind::While { .. }
+            | StmtKind::RepeatTimes { .. }
+            | StmtKind::RepeatForever { .. }
+            | StmtKind::ForEach { .. }
+            | StmtKind::ForEachPair { .. }
+            | StmtKind::ForRange { .. }
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -520,6 +588,40 @@ mod tests {
     }
 
     const SETUP: &str = "set j to 1\nset xs to a list of 1\n";
+
+    /// The statements of a program after `SETUP`, and whether a view of `xs` is safe
+    /// over them (and whether they change it).
+    fn view(body: &str) -> Option<bool> {
+        let parsed = parse_source(&format!("{SETUP}{body}"));
+        let stmts: Vec<Stmt> = parsed
+            .program
+            .items
+            .iter()
+            .filter_map(|i| match i {
+                crate::ast::Item::Stmt(s) => Some((**s).clone()),
+                _ => None,
+            })
+            .skip(2)
+            .collect();
+        assert_eq!(item_lets(&stmts).first().map(|(root, _)| root.as_str()), Some("xs"));
+        view_for("xs", &stmts, &Everything)
+    }
+
+    #[test]
+    fn a_loop_that_changes_fields_of_items_can_use_a_view() {
+        let pairs = "for each i from 1 to 2:\n    let b be item i of xs\n    for each k from i to 2:\n        let c be item k of xs\n        add x of c to vx of item i of xs\n        say x of b\n";
+        assert_eq!(view(pairs), Some(true));
+        assert_eq!(view("for each i from 1 to 2:\n    let b be item i of xs\n    say x of b\n"), Some(false));
+    }
+
+    #[test]
+    fn a_loop_that_copies_replaces_or_resizes_items_has_no_view() {
+        let lets = "for each i from 1 to 2:\n    let b be item i of xs\n    say x of b\n";
+        assert_eq!(view(&format!("{lets}    say item 1 of xs\n")), None);
+        assert_eq!(view(&format!("{lets}    set item 2 of xs to b\n")), None);
+        assert_eq!(view(&format!("{lets}    remove item 1 from xs\n")), None);
+        assert_eq!(view(&format!("{lets}    say xs\n")), None);
+    }
 
     #[test]
     fn field_reads_with_unrelated_changes_alias() {

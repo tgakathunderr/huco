@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use super::mir::{Block, BlockId, FuncId, Function, Inst, Local, MTy, Module, Operand, Rt, Rvalue, Shape, Site, Terminator, UnOp};
 use super::lower_alias::RecordAlias;
+use super::lower_view::View;
 use crate::ast::{Block as AstBlock, ChoiceOption, Ident, Item, PatPart, PhraseDef, PhraseKind, Program, RecordDef, Stmt, StmtKind, Type};
 use crate::check::types::Ty;
 use crate::check::TypeInfo;
@@ -99,14 +100,15 @@ pub fn lower_program(program: &Program, tables: &Tables, info: &TypeInfo, src: &
     while let Some(id) = lw.queue.pop() {
         let def = lw.defs[&id];
         let fid = lw.funcs[&id];
-        let func = lower_phrase(&mut lw, id, def)?;
+        let mut func = lower_phrase(&mut lw, id, def)?;
+        super::borrow::borrow_fields(&mut func);
         lw.module.functions[fid.0 as usize] = func;
     }
     Ok(lw.module)
 }
 
 fn placeholder(name: &str) -> Function {
-    Function { name: name.into(), params: Vec::new(), changing: Vec::new(), locals: Vec::new(), ret: None, blocks: Vec::new() }
+    Function { name: name.into(), params: Vec::new(), changing: Vec::new(), locals: Vec::new(), ret: None, blocks: Vec::new(), borrows: Vec::new() }
 }
 
 fn lower_phrase(lw: &mut Lowerer, id: usize, def: &PhraseDef) -> L<Function> {
@@ -248,11 +250,13 @@ pub(crate) struct FnLower<'a, 'p> {
     temps: Vec<Local>,
     /// The checked type of each variable, where the checker settled it.
     pub var_types: HashMap<Local, Ty>,
+    /// Views of lists of records open for the loop being lowered, by variable.
+    pub(crate) views: HashMap<String, View>,
 }
 
 impl<'a, 'p> FnLower<'a, 'p> {
     fn new(lw: &'a mut Lowerer<'p>, name: &str, kind: Option<PhraseKind>, ret: Option<MTy>) -> Self {
-        let func = Function { name: name.into(), params: Vec::new(), changing: Vec::new(), locals: Vec::new(), ret, blocks: Vec::new() };
+        let func = Function { name: name.into(), params: Vec::new(), changing: Vec::new(), locals: Vec::new(), ret, blocks: Vec::new(), borrows: Vec::new() };
         let mut f = FnLower {
             lw,
             func,
@@ -265,6 +269,7 @@ impl<'a, 'p> FnLower<'a, 'p> {
             tries: 0,
             temps: Vec::new(),
             var_types: HashMap::new(),
+            views: HashMap::new(),
         };
         f.cur = f.new_block();
         f
@@ -450,7 +455,11 @@ impl<'a, 'p> FnLower<'a, 'p> {
     /// Lowers one statement, then releases the temporaries it made.
     pub fn stmt(&mut self, stmt: &Stmt) -> L<()> {
         let mark = self.temps.len();
-        self.stmt_kind(stmt)?;
+        // A view is a temporary of its loop, so it is released when the loop ends.
+        let views = self.open_views(stmt);
+        let result = self.stmt_kind(stmt);
+        self.close_views(&views);
+        result?;
         let made: Vec<Local> = self.temps.drain(mark..).collect();
         for l in made {
             if self.func.locals[l.0 as usize] == MTy::Val {

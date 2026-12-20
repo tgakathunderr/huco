@@ -1,0 +1,39 @@
+-- Fields taken from a value a phrase only reads point into that value instead of
+-- being copied; each use here must behave as a copy would.
+a Tree is one of:
+    a Leaf with size (Integer)
+    a Node with left (Tree) and right (Tree)
+
+to find leftmost of tree (Tree), giving Tree:
+    depending on tree:
+        Leaf with size s:
+            return tree
+        Node with left l and right r:
+            depending on l:
+                Leaf with size s:
+                    return l
+                Node with left inner and right other:
+                    return leftmost of inner
+
+to find sizes in tree (Tree), giving list of Integer:
+    depending on tree:
+        Leaf with size s:
+            return a list of s
+        Node with left l and right r:
+            let kept be a list of l and r
+            set found to sizes in r
+            for each part in kept:
+                depending on part:
+                    Leaf with size s:
+                        add s to found
+                    Node with left x and right y:
+                        add 0 to found
+            return found
+
+let small be a new Node with left (a new Leaf with size 2) and right (a new Leaf with size 3)
+let tree be a new Node with left small and right (a new Leaf with size 4)
+let first be leftmost of tree
+say first
+say sizes in tree
+say sizes in small
+say tree

@@ -4,13 +4,16 @@
 mod aot;
 pub mod aot_entry;
 mod alias;
+mod borrow;
 mod codegen;
 mod codegen_rt;
 mod llvm;
+mod llvm_catch;
 mod llvm_fn;
 mod llvm_ops;
 mod lower;
 mod lower_alias;
+mod lower_view;
 mod lower_call;
 mod lower_expr;
 mod lower_flow;

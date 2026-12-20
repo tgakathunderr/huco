@@ -191,12 +191,20 @@ pub enum Rt {
     PathRecord(u64, bool),
     /// A copy of the field at this position, from a pointer to a record's fields.
     FieldAt(u32),
+    /// A view of a list of records for a loop: writes a pointer to each item's
+    /// fields (0 where the kinds given don't match) into a buffer, making them
+    /// unshared first when the flag says the loop changes them, and gives how many
+    /// it wrote (see `alias::view_for`). Takes the list, the buffer and its size.
+    RecordsView(u64, bool),
     Item,
     ItemInt,
     /// An item at a whole-number position, given as a machine value of this type.
     ItemIntAs(MTy),
     /// A field: its name's text id, and its position when the record type is known.
     Field(u32, Option<u32>),
+    /// The same, pointing at the field in the record instead of copying it (see
+    /// `borrow`).
+    FieldRef(u32, Option<u32>),
     /// A field given as a machine value of this type (Int, Dec or Bool).
     FieldAs(u32, Option<u32>, MTy),
     /// Is this a record or option with the given name (text id)? `true`: options only.
@@ -235,6 +243,11 @@ pub enum Rvalue {
     RuntimeArray(Rt, Vec<Operand>, Vec<Operand>, Site),
     /// A number or Boolean field read straight from a pointer to a record's fields.
     LoadField(Operand, u32, MTy),
+    /// The address of a buffer of this many words on the stack, one per place it
+    /// is written (so one per loop that opens a view).
+    StackBuffer(u32),
+    /// The word at a position (from 0) of a buffer.
+    LoadWord(Operand, Operand),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -278,6 +291,9 @@ pub struct Function {
     pub locals: Vec<MTy>,
     pub ret: Option<MTy>,
     pub blocks: Vec<Block>,
+    /// Locals that point into a value the phrase was given instead of owning a
+    /// box: never released or changed (see `borrow`).
+    pub borrows: Vec<Local>,
 }
 
 /// The shape of a record type or choice option, for building values.
@@ -327,6 +343,8 @@ impl fmt::Display for Rvalue {
             Rvalue::Call(id, args) => write!(f, "call f{}({args:?})", id.0),
             Rvalue::Runtime(rt, args, s) => write!(f, "rt {rt:?}({}) @{}", operands(args), s.0),
             Rvalue::LoadField(p, pos, t) => write!(f, "load {t:?} field {pos} of {p}"),
+            Rvalue::StackBuffer(n) => write!(f, "stack buffer of {n} words"),
+            Rvalue::LoadWord(p, i) => write!(f, "load word {i} of {p}"),
             Rvalue::RuntimeArray(rt, args, items, s) => {
                 write!(f, "rt {rt:?}({}; [{}]) @{}", operands(args), operands(items), s.0)
             }

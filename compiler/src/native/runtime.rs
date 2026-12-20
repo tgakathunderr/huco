@@ -27,10 +27,8 @@ pub static FAILING: AtomicU8 = AtomicU8::new(0);
 
 /// How many phrase calls are in progress. Compiled code keeps this up to date
 /// itself, and records each call's site in `CALL_SITES`.
-#[export_name = "huco_call_depth"]
-pub static CALL_DEPTH: AtomicI64 = AtomicI64::new(0);
-#[export_name = "huco_call_sites"]
-pub static CALL_SITES: [AtomicI64; MAX_CALL_DEPTH] = [const { AtomicI64::new(0) }; MAX_CALL_DEPTH];
+pub(crate) static CALL_DEPTH: AtomicI64 = AtomicI64::new(0);
+pub(crate) static CALL_SITES: [AtomicI64; MAX_CALL_DEPTH] = [const { AtomicI64::new(0) }; MAX_CALL_DEPTH];
 
 /// What the runtime knows about the program it runs.
 pub(crate) struct Program {
@@ -206,6 +204,11 @@ pub(crate) extern "C" fn rt_fail(kind: i64, site: i64) {
 pub(crate) extern "C" fn rt_fail_no_value(id: i64) {
     let depth = CALL_DEPTH.load(Ordering::Relaxed);
     let site = usize::try_from(depth - 1).ok().and_then(|d| CALL_SITES.get(d)).map_or(-1, |s| s.load(Ordering::Relaxed));
+    fail(text(id).to_string(), site);
+}
+
+/// A failure with one of the program's texts, at a given site.
+pub(crate) extern "C" fn rt_fail_text(id: i64, site: i64) {
     fail(text(id).to_string(), site);
 }
 

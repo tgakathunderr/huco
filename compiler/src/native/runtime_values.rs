@@ -284,6 +284,21 @@ pub(crate) extern "C" fn rt_field(name: i64, position: i64, record: i64, site: i
     new_val(field_ref(name, position, record, site).cloned().unwrap_or(Value::Nothing))
 }
 
+/// A field's value itself, inside the record, for a local that only reads it while
+/// the record cannot change (see `borrow`). Where the record has no such field
+/// (the failure is reported), a Nothing that is never released.
+pub(crate) extern "C" fn rt_field_ref(name: i64, position: i64, record: i64, site: i64) -> i64 {
+    match field_ref(name, position, record, site) {
+        Some(value) => std::ptr::from_ref(value) as i64,
+        None => NOTHING.with(|nothing| std::ptr::from_ref::<Value>(nothing) as i64),
+    }
+}
+
+thread_local! {
+    /// The value a borrowed field local points at when there is no field.
+    static NOTHING: &'static Value = Box::leak(Box::new(Value::Nothing));
+}
+
 pub(crate) extern "C" fn rt_field_int(name: i64, position: i64, record: i64, site: i64) -> i64 {
     field_ref(name, position, record, site).map_or(0, as_int)
 }

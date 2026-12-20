@@ -6,5 +6,5 @@
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 // Re-exported so the library keeps them as symbols: built programs start in
-// `huco_aot_main` and read these globals by name.
-pub use huco::native::aot_entry::{huco_aot_main, CALL_DEPTH, CALL_SITES, FAILING};
+// `huco_aot_main` and read this global by name.
+pub use huco::native::aot_entry::{huco_aot_main, FAILING};

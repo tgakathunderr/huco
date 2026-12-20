@@ -3,6 +3,11 @@
 //! built with `huco build` behaves exactly like `huco run --native`.
 //!
 //! Every local lives in a stack slot; LLVM's optimizer turns them into registers.
+//!
+//! Unlike the JIT, a phrase here keeps its call bookkeeping in registers: it takes
+//! its call depth and call site as two hidden first parameters, and in a program
+//! that catches failures it gives back, beside its value, whether it failed. So a
+//! phrase call touches no global memory, and LLVM can inline and specialize calls.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -21,6 +26,24 @@ pub(super) struct RtIndex {
     pub len: usize,
 }
 
+/// What every function of the program needs to know about the others.
+pub(super) struct Shared {
+    pub rt: RtIndex,
+    /// For each phrase: can it run while a failure would be caught (`llvm_catch`)?
+    pub catching: Vec<bool>,
+}
+
+/// What a phrase gives back: its value and, where failures can be caught, whether
+/// it failed (`i1`).
+pub(super) fn ret_type(catching: bool, func: &Function) -> String {
+    match (func.ret, catching) {
+        (Some(t), true) => format!("{{{}, i1}}", lt(t)),
+        (None, true) => "i1".into(),
+        (Some(t), false) => lt(t).into(),
+        (None, false) => "void".into(),
+    }
+}
+
 /// The LLVM type of a runtime parameter or result.
 fn rt_type(t: Type) -> &'static str {
     match t {
@@ -34,7 +57,13 @@ fn rt_type(t: Type) -> &'static str {
 pub(super) struct FnEmit<'a> {
     pub(super) module: &'a Module,
     pub(super) func: &'a Function,
-    pub(super) rt: &'a RtIndex,
+    shared: &'a Shared,
+    /// Can this phrase run while a failure would be caught?
+    catching: bool,
+    /// Is the current block inside one of this phrase's own `try` regions?
+    in_try: bool,
+    /// Did the last phrase called give back whether it failed?
+    callee_catching: bool,
     /// Stack slots, put at the start of the function.
     allocas: String,
     /// The body, block by block.
@@ -48,15 +77,20 @@ pub(super) struct FnEmit<'a> {
     unwind: String,
     /// The size of the array runtime calls take their items in.
     array_len: usize,
+    /// The site of the phrase call being made (from its `EnterCall`).
+    call_site: u32,
 }
 
 impl<'a> FnEmit<'a> {
     /// The whole function as LLVM IR.
-    pub(super) fn emit(module: &'a Module, func: &'a Function, index: usize, rt: &'a RtIndex) -> String {
+    pub(super) fn emit(module: &'a Module, func: &'a Function, index: usize, shared: &'a Shared) -> String {
         let mut e = FnEmit {
             module,
             func,
-            rt,
+            shared,
+            catching: shared.catching[index],
+            in_try: false,
+            callee_catching: false,
             allocas: String::new(),
             body: String::new(),
             next: 0,
@@ -64,18 +98,21 @@ impl<'a> FnEmit<'a> {
             borrowed: Vec::new(),
             unwind: "propagate".into(),
             array_len: 0,
+            call_site: 0,
         };
         let params = e.entry();
         for (i, block) in func.blocks.iter().enumerate() {
             e.label(&format!("b{i}"));
             e.unwind = block.on_fail.map_or_else(|| "propagate".into(), |h| format!("b{}", h.0));
+            e.in_try = block.on_fail.is_some();
             e.block(block);
         }
         e.leave();
         if e.array_len > 0 {
             let _ = writeln!(e.allocas, "  %arr = alloca [{} x i64], align 8", e.array_len);
         }
-        let ret = func.ret.map_or("void", lt);
+        let ret = ret_type(e.catching, func);
+        let params = if params.is_empty() { "i64 %depth, i64 %site".to_string() } else { format!("i64 %depth, i64 %site, {params}") };
         format!("define internal {ret} @huco_f{index}({params}) {{\nentry:\n{}{}}}\n", e.allocas, e.body)
     }
 
@@ -140,6 +177,11 @@ impl<'a> FnEmit<'a> {
         if let Some(r) = self.func.ret {
             let _ = writeln!(self.allocas, "  %ret = alloca {}, align 8", lt(r));
         }
+        if self.module.catches {
+            // Whether this phrase is failing, and whether the last phrase it called failed.
+            self.allocas.push_str("  %failed = alloca i1\n  store i1 false, ptr %failed\n");
+            self.allocas.push_str("  %called_failed = alloca i1\n  store i1 false, ptr %called_failed\n");
+        }
         let written = written_locals(self.func);
         let mut params = Vec::new();
         for (i, p) in self.func.params.iter().enumerate() {
@@ -164,6 +206,7 @@ impl<'a> FnEmit<'a> {
                 self.store_local(local, &name);
             }
         }
+        self.borrowed.extend(self.func.borrows.iter().map(|l| l.0 as usize));
         self.line("br label %b0");
         params.join(", ")
     }
@@ -174,6 +217,9 @@ impl<'a> FnEmit<'a> {
         self.label("propagate");
         if let Some(t) = self.func.ret {
             self.line(&format!("store {} {}, ptr %ret", lt(t), Self::zero(t)));
+        }
+        if self.catching {
+            self.line("store i1 true, ptr %failed");
         }
         self.line("br label %exit");
         self.label("exit");
@@ -189,12 +235,23 @@ impl<'a> FnEmit<'a> {
                 self.drop_val(&v);
             }
         }
-        match self.func.ret {
-            Some(t) => {
-                let r = self.val(&format!("load {}, ptr %ret", lt(t)));
-                self.line(&format!("ret {} {r}", lt(t)));
+        let value = self.func.ret.map(|t| self.val(&format!("load {}, ptr %ret", lt(t))));
+        if !self.catching {
+            match (value, self.func.ret) {
+                (Some(r), Some(t)) => self.line(&format!("ret {} {r}", lt(t))),
+                _ => self.line("ret void"),
             }
-            None => self.line("ret void"),
+            return;
+        }
+        let failed = self.val("load i1, ptr %failed");
+        match (value, self.func.ret) {
+            (Some(r), Some(t)) => {
+                let ty = ret_type(true, self.func);
+                let pair = self.val(&format!("insertvalue {ty} poison, {} {r}, 0", lt(t)));
+                let pair = self.val(&format!("insertvalue {ty} {pair}, i1 {failed}, 1"));
+                self.line(&format!("ret {ty} {pair}"));
+            }
+            _ => self.line(&format!("ret i1 {failed}")),
         }
     }
 
@@ -210,8 +267,8 @@ impl<'a> FnEmit<'a> {
 
     /// Calls a runtime function by name through the table; gives its result.
     pub(super) fn call_named(&mut self, name: &str, args: &[(&str, String)], ret: Option<&str>) -> Option<String> {
-        let index = self.rt.index.get(name).copied().unwrap_or(0);
-        let len = self.rt.len;
+        let index = self.shared.rt.index.get(name).copied().unwrap_or(0);
+        let len = self.shared.rt.len;
         let fp = self.val(&format!("load ptr, ptr getelementptr inbounds ([{len} x ptr], ptr @rt, i64 0, i64 {index})"));
         let args: Vec<String> = args.iter().map(|(t, v)| format!("{t} {v}")).collect();
         let args = args.join(", ");
@@ -239,20 +296,26 @@ impl<'a> FnEmit<'a> {
         self.label(&cont);
     }
 
+    /// Can a failure here be caught? If not, the runtime ends the program when it
+    /// reports one, and the code after it is never reached.
+    fn catches_here(&self) -> bool {
+        self.catching || self.in_try
+    }
+
     /// Goes to the failure target if a failure is on its way to a `try` handler.
     fn check_failing(&mut self) {
         let f = self.val("load i8, ptr @huco_failing");
         let c = self.val(&format!("icmp ne i8 {f}, 0"));
         let cont = self.new_label();
         let unwind = self.unwind.clone();
-        self.line(&format!("br i1 {c}, label %{unwind}, label %{cont}"));
+        self.line(&format!("br i1 {c}, label %{unwind}, label %{cont}, !prof !0"));
         self.label(&cont);
     }
 
     /// Goes to the failure target after a failure was reported, or stops: without
     /// a `try` the runtime has already ended the program.
     fn after_failure(&mut self) {
-        if self.module.catches {
+        if self.catches_here() {
             let unwind = self.unwind.clone();
             self.line(&format!("br label %{unwind}"));
         } else {
@@ -270,7 +333,7 @@ impl<'a> FnEmit<'a> {
     /// Fails if the `i1` value `cond` is true, then carries on.
     pub(super) fn fail_if(&mut self, cond: &str, kind: FailKind, site: u32) {
         let (bad, ok) = (self.new_label(), self.new_label());
-        self.line(&format!("br i1 {cond}, label %{bad}, label %{ok}"));
+        self.line(&format!("br i1 {cond}, label %{bad}, label %{ok}, !prof !0"));
         self.label(&bad);
         self.fail_here(kind, site);
         self.label(&ok);
@@ -310,8 +373,12 @@ impl<'a> FnEmit<'a> {
                     self.line(&format!("store {} {v}, ptr {at}", lt(*t)));
                 }
                 Inst::UnwindIfFailing => {
-                    if self.module.catches {
-                        self.check_failing();
+                    if self.callee_catching {
+                        let failed = self.val("load i1, ptr %called_failed");
+                        let cont = self.new_label();
+                        let unwind = self.unwind.clone();
+                        self.line(&format!("br i1 {failed}, label %{unwind}, label %{cont}, !prof !0"));
+                        self.label(&cont);
                     }
                 }
             }
@@ -337,7 +404,7 @@ impl<'a> FnEmit<'a> {
             _ => self.rvalue(rv),
         };
         let Some(new) = new else { return };
-        if is_val {
+        if is_val && self.owns(l) {
             let old = self.load_local(l);
             self.drop_val(&old);
         }
@@ -345,7 +412,7 @@ impl<'a> FnEmit<'a> {
     }
 
     fn drop_local(&mut self, l: usize) {
-        if self.func.locals[l] != MTy::Val {
+        if self.func.locals[l] != MTy::Val || !self.owns(l) {
             return;
         }
         let v = self.load_local(l);
@@ -413,6 +480,18 @@ impl<'a> FnEmit<'a> {
             Rvalue::Call(id, args) => return self.call(id.0 as usize, args),
             Rvalue::Runtime(r, args, site) => return self.runtime(*r, args, &[], site.0),
             Rvalue::RuntimeArray(r, args, items, site) => return self.runtime(*r, args, items, site.0),
+            Rvalue::StackBuffer(words) => {
+                self.next += 1;
+                let buffer = format!("%buf{}", self.next);
+                let _ = writeln!(self.allocas, "  {buffer} = alloca [{words} x i64], align 8");
+                self.val(&format!("ptrtoint ptr {buffer} to i64"))
+            }
+            Rvalue::LoadWord(buffer, index) => {
+                let (base, index) = (self.operand(*buffer), self.operand(*index));
+                let p = self.val(&format!("inttoptr i64 {base} to ptr"));
+                let at = self.val(&format!("getelementptr inbounds i64, ptr {p}, i64 {index}"));
+                self.val(&format!("load i64, ptr {at}"))
+            }
             Rvalue::LoadField(fields, pos, t) => {
                 let at = self.field_address(*fields, *pos);
                 self.val(&format!("load {}, ptr {at}", lt(*t)))
@@ -453,11 +532,28 @@ impl<'a> FnEmit<'a> {
             }
         }
         let callee = &self.module.functions[id];
-        let args = vals.join(", ");
-        let result = match callee.ret {
-            Some(t) => Some(self.val(&format!("call {} @huco_f{id}({args})", lt(t)))),
-            None => {
+        let callee_catching = self.shared.catching[id];
+        self.callee_catching = callee_catching;
+        let ret = ret_type(callee_catching, callee);
+        let deeper = self.val("add i64 %depth, 1");
+        let mut all = vec![format!("i64 {deeper}"), format!("i64 {}", self.call_site)];
+        all.extend(vals);
+        let args = all.join(", ");
+        let result = match (callee.ret, callee_catching) {
+            (_, false) if ret == "void" => {
                 self.line(&format!("call void @huco_f{id}({args})"));
+                None
+            }
+            (_, false) => Some(self.val(&format!("call {ret} @huco_f{id}({args})"))),
+            (Some(_), true) => {
+                let pair = self.val(&format!("call {ret} @huco_f{id}({args})"));
+                let failed = self.val(&format!("extractvalue {ret} {pair}, 1"));
+                self.line(&format!("store i1 {failed}, ptr %called_failed"));
+                Some(self.val(&format!("extractvalue {ret} {pair}, 0")))
+            }
+            (None, true) => {
+                let failed = self.val(&format!("call i1 @huco_f{id}({args})"));
+                self.line(&format!("store i1 {failed}, ptr %called_failed"));
                 None
             }
         };
@@ -479,15 +575,24 @@ impl<'a> FnEmit<'a> {
                 self.enter_call(site);
                 return None;
             }
-            Rt::LeaveCall => {
-                self.leave_call();
+            Rt::LeaveCall => return None,
+            Rt::SqrtChecked => {
+                let x = self.operand(args[0]);
+                return Some(self.sqrt(&x, site));
+            }
+            Rt::FailNoValue(id) => {
+                // Reported at this phrase's call site, which it was given.
+                self.call_named("rt_fail_text", &[("i64", id.to_string()), ("i64", "%site".into())], None);
+                if self.catches_here() {
+                    self.check_failing();
+                }
                 return None;
             }
             _ => {}
         }
         let vals: Vec<String> = args.iter().map(|o| self.operand(*o)).collect();
         let (result, can_fail) = self.call_rt(r, vals, items, site);
-        if can_fail && self.module.catches {
+        if can_fail && self.catches_here() {
             self.check_failing();
         }
         result
@@ -508,26 +613,30 @@ impl<'a> FnEmit<'a> {
         (self.call_named(f.name, &vals, f.ret.map(rt_type)), f.site)
     }
 
-    /// Counts a phrase call and records its site, failing if calls go too deep.
+    /// Fails if a phrase call would go deeper than allowed, and remembers the call's
+    /// site for the call that follows.
     fn enter_call(&mut self, site: u32) {
-        let depth = self.val("load i64, ptr @huco_call_depth");
-        let deep = self.val(&format!("icmp sge i64 {depth}, {MAX_CALL_DEPTH}"));
+        self.call_site = site;
+        let deep = self.val(&format!("icmp sge i64 %depth, {MAX_CALL_DEPTH}"));
         let (too_deep, ok) = (self.new_label(), self.new_label());
-        self.line(&format!("br i1 {deep}, label %{too_deep}, label %{ok}"));
+        self.line(&format!("br i1 {deep}, label %{too_deep}, label %{ok}, !prof !0"));
         self.label(&too_deep);
         self.call_rt(Rt::EnterCall, Vec::new(), &[], site);
         self.after_failure();
         self.label(&ok);
-        let slot = self.val(&format!("getelementptr inbounds i64, ptr @huco_call_sites, i64 {depth}"));
-        self.line(&format!("store i64 {site}, ptr {slot}"));
-        let deeper = self.val(&format!("add i64 {depth}, 1"));
-        self.line(&format!("store i64 {deeper}, ptr @huco_call_depth"));
     }
 
-    fn leave_call(&mut self) {
-        let depth = self.val("load i64, ptr @huco_call_depth");
-        let shallower = self.val(&format!("sub i64 {depth}, 1"));
-        self.line(&format!("store i64 {shallower}, ptr @huco_call_depth"));
+    /// `square root of x`: the runtime only reports a negative number. (NaN is not
+    /// less than 0, so it gives NaN, as the runtime's `sqrt` does.)
+    fn sqrt(&mut self, x: &str, site: u32) -> String {
+        let negative = self.val(&format!("fcmp olt double {x}, 0.0"));
+        let (bad, ok) = (self.new_label(), self.new_label());
+        self.line(&format!("br i1 {negative}, label %{bad}, label %{ok}, !prof !0"));
+        self.label(&bad);
+        self.call_rt(Rt::SqrtChecked, vec![x.to_string()], &[], site);
+        self.after_failure();
+        self.label(&ok);
+        self.val(&format!("call double @llvm.sqrt.f64(double {x})"))
     }
 
     /// Puts values in the function's array for the runtime: (address, length).

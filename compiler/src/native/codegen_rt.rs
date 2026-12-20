@@ -152,10 +152,15 @@ fn values(rt: Rt) -> RtFn {
             with_array(make("rt_path_record", consts, spec(&[I64], Some(I64), true), rec::rt_path_record as *const u8))
         }
         Rt::FieldAt(pos) => make("rt_field_at", vec![pos.into()], VAL_TO_VAL, rec::rt_field_at as *const u8),
+        Rt::RecordsView(kinds, changed) => {
+            let consts = vec![kinds as i64, i64::from(changed)];
+            make("rt_records_view", consts, spec(&[I64, I64, I64], Some(I64), false), rec::rt_records_view as *const u8)
+        }
         Rt::Item => make("rt_item", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item as *const u8),
         Rt::ItemInt => make("rt_item_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int as *const u8),
         Rt::ItemIntAs(t) => item_as(t),
         Rt::Field(id, pos) => make("rt_field", field_consts(id, pos), spec(&[I64], Some(I64), true), v::rt_field as *const u8),
+        Rt::FieldRef(id, pos) => make("rt_field_ref", field_consts(id, pos), spec(&[I64], Some(I64), true), v::rt_field_ref as *const u8),
         Rt::FieldAs(id, pos, t) => field_as(field_consts(id, pos), t),
         Rt::RecordIs(id, opts) => {
             make("rt_record_is", vec![id.into(), i64::from(opts)], VAL_TO_BOOL, v::rt_record_is as *const u8)
@@ -273,12 +278,14 @@ pub(super) fn all() -> Vec<RtFn> {
         Rt::PathAs(MTy::Val),
         Rt::PathRecord(0, false),
         Rt::FieldAt(0),
+        Rt::RecordsView(0, false),
         Rt::Item,
         Rt::ItemInt,
         Rt::ItemIntAs(MTy::Int),
         Rt::ItemIntAs(MTy::Dec),
         Rt::ItemIntAs(MTy::Bool),
         Rt::Field(0, None),
+        Rt::FieldRef(0, None),
         Rt::FieldAs(0, None, MTy::Int),
         Rt::FieldAs(0, None, MTy::Dec),
         Rt::FieldAs(0, None, MTy::Bool),
@@ -302,7 +309,13 @@ pub(super) fn all() -> Vec<RtFn> {
 /// makes call the runtime through a table in this order, filled when they start.
 pub(super) fn table() -> Vec<RtFn> {
     let mut seen = std::collections::HashSet::new();
-    all().into_iter().chain(ownership()).filter(|f| seen.insert(f.name)).collect()
+    all().into_iter().chain(ownership()).chain(built_only()).filter(|f| seen.insert(f.name)).collect()
+}
+
+/// Runtime functions only built programs call. They pass a phrase's call site
+/// in a register, where the JIT keeps it in `CALL_SITES`.
+fn built_only() -> [RtFn; 1] {
+    [make("rt_fail_text", vec![], spec(&[I64], None, true), r::rt_fail_text as *const u8)]
 }
 
 pub(super) fn ownership() -> [RtFn; 2] {

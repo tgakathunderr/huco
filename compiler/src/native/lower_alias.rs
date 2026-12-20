@@ -4,13 +4,16 @@
 
 use super::alias::{alias_for, alias_for_loop, place_key, Key, Known};
 use super::lower::{mty, FnLower, Lowerer, L};
-use super::mir::{BinOp, Inst, Local, MTy, Operand, Rt, Rvalue, UpdateOp};
+use super::mir::{BinOp, Inst, Local, MTy, Operand, Rt, Rvalue, Terminator, UpdateOp};
 use crate::ast::{BinOp as AstOp, Expr, ExprKind, Ident, PatPart, Place, Stmt};
 use crate::check::types::Ty;
 use crate::token::Span;
 
 /// The most fields a record can have for a `let` to point into it (2 bits each).
 const MAX_FIELDS: usize = 32;
+
+/// A path step to an item at a whole-number position (see `runtime_paths::step`).
+const ITEM_AT_INT: i64 = 2;
 
 /// A `let` name that points to a record's fields.
 #[derive(Clone)]
@@ -65,7 +68,16 @@ impl FnLower<'_, '_> {
         let fields = self.new_local(MTy::Int);
         let site = self.lw.site(span);
         let rt = Rt::PathRecord(kinds, found.changed);
-        self.emit(Inst::Assign(fields, Rvalue::RuntimeArray(rt, vec![Operand::Local(path.root)], path.steps, site)));
+        // `item j of a list`, with a view of the list open: through the view.
+        let through = match path.steps.as_slice() {
+            [Operand::Int(ITEM_AT_INT), at] => self.view_of(&found.root, path.root, found.changed).map(|view| (view, *at)),
+            _ => None,
+        };
+        let slow = Inst::Assign(fields, Rvalue::RuntimeArray(rt, vec![Operand::Local(path.root)], path.steps, site));
+        match through {
+            Some((view, at)) => self.item_through_view(view, at, fields, slow),
+            None => self.emit(slow),
+        }
         self.define_alias(&name.name, RecordAlias { fields, record, key: found.key });
         Ok(true)
     }
@@ -91,12 +103,22 @@ impl FnLower<'_, '_> {
         let Some(kinds) = self.field_kinds(&record) else { return Ok(false) };
         let n = self.rt_value(Rt::Len, vec![Operand::Local(root_local)], MTy::Int, iter.span);
         let site = self.lw.site(iter.span);
+        // The body cannot resize the list, so a view made now has every item.
+        let view = match self.view_of(root, root_local, found.changed) {
+            Some(view) => view,
+            None => self.make_view(root_local, kinds, found.changed, iter.span),
+        };
         self.counted(n, body, |f, i| {
             let at = f.assign_temp(MTy::Int, Rvalue::Binary(BinOp::AddWrapInt, Operand::Local(i), Operand::Int(1)));
             let fields = f.new_local(MTy::Int);
             let rt = Rt::PathRecord(kinds, found.changed);
-            let steps = vec![Operand::Int(2), at];
+            let steps = vec![Operand::Int(ITEM_AT_INT), at];
+            let (slow_way, done) = (f.new_block(), f.new_block());
+            f.load_from_view(view, Operand::Local(i), fields, slow_way, done);
+            f.switch_to(slow_way);
             f.emit(Inst::Assign(fields, Rvalue::RuntimeArray(rt, vec![Operand::Local(root_local)], steps, site)));
+            f.terminate(Terminator::Jump(done));
+            f.switch_to(done);
             f.define_alias(&var.name, RecordAlias { fields, record, key: found.key });
             if let Some(p) = position {
                 let (local, t) = f.new_var(p, MTy::Int);
@@ -108,7 +130,7 @@ impl FnLower<'_, '_> {
     }
 
     /// What each field of a record type holds, 2 bits a field (see `rt_path_record`).
-    fn field_kinds(&self, record: &Ty) -> Option<u64> {
+    pub(crate) fn field_kinds(&self, record: &Ty) -> Option<u64> {
         let Ty::Named(name, _) = record else { return None };
         let def = self.lw.records.get(name.as_str())?;
         if def.fields.len() > MAX_FIELDS {

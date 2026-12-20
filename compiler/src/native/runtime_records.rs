@@ -11,15 +11,31 @@ use crate::interp::value::Value;
 
 /// What a field holds, two bits a field: 0 anything, 1 Integer, 2 Decimal, 3 Boolean.
 const KIND_BITS: u32 = 2;
+const KIND_MASK: u64 = 3;
 
 /// Whether every field holds the kind of value native code will read or write
 /// there. Loads and stores go straight to a value's payload, so a mismatch must
 /// never reach them.
 fn kinds_match(fields: &[Value], kinds: u64) -> bool {
-    fields.iter().enumerate().all(|(i, f)| {
-        let kind = u32::try_from(i).ok().and_then(|i| kinds.checked_shr(i * KIND_BITS)).unwrap_or(0) & 3;
-        matches!((kind, f), (0, _) | (1, Value::Int(_)) | (2, Value::Dec(_)) | (3, Value::Bool(_)))
-    })
+    // Kinds 1, 2 and 3 are Integer, Decimal and Boolean: the first three variants
+    // of `Value`, so tags 0, 1 and 2 (a test checks this).
+    let mut rest = kinds;
+    let mut ok = true;
+    for field in fields {
+        if rest == 0 {
+            break; // the remaining fields may hold anything
+        }
+        let kind = (rest & KIND_MASK) as usize;
+        ok &= kind == 0 || usize::from(tag(field)) + 1 == kind;
+        rest >>= KIND_BITS;
+    }
+    ok
+}
+
+/// Which kind of value this is: its first byte, as `Value` is `repr(C, u8)`.
+fn tag(value: &Value) -> u8 {
+    // SAFETY: a `repr(C, u8)` enum starts with its tag, one initialized byte.
+    unsafe { *std::ptr::from_ref(value).cast::<u8>() }
 }
 
 /// The record at the end of a path, read without changing anything; `None` after
@@ -104,10 +120,61 @@ pub(crate) extern "C" fn rt_field_at(position: i64, fields: i64) -> i64 {
     new_val(field.clone())
 }
 
+/// A view of a list of records, for a loop that reads items through it (see
+/// `lower_view`): writes into `buffer`, for each item, a pointer to its fields, or
+/// 0 where the item is not a record whose fields hold `kinds`; through the 0s the
+/// loop takes the slow way, which reports the failure where it happens. Writes at
+/// most `capacity` pointers, and gives how many it wrote; items past them also go
+/// the slow way.
+///
+/// When the loop changes the list's records (`changed` is not 0), the list and
+/// every record in it are first made unshared, as `rt_path_record` does for one;
+/// nothing in the loop can share, replace or resize them again (`alias::view_for`).
+pub(crate) extern "C" fn rt_records_view(kinds: i64, changed: i64, root: i64, buffer: i64, capacity: i64) -> i64 {
+    if root == 0 {
+        return 0;
+    }
+    let capacity = usize::try_from(capacity).unwrap_or(0);
+    // SAFETY: compiled code passes a buffer of `capacity` words on its stack.
+    let out = unsafe { std::slice::from_raw_parts_mut(buffer as *mut i64, capacity) };
+    let kinds = kinds as u64;
+    let mut written = 0;
+    if changed != 0 {
+        // SAFETY: `root` is the live box of a variable, used only for this call.
+        let Value::List(xs) = (unsafe { val_mut(root) }) else { return 0 };
+        for (slot, item) in out.iter_mut().zip(Rc::make_mut(xs).iter_mut()) {
+            *slot = match item {
+                Value::Record(r) => {
+                    let fields = &mut Rc::make_mut(r).values;
+                    if kinds_match(fields, kinds) { fields.as_mut_ptr() as i64 } else { 0 }
+                }
+                _ => 0,
+            };
+            written += 1;
+        }
+    } else {
+        let Value::List(xs) = v(root) else { return 0 };
+        for (slot, item) in out.iter_mut().zip(xs.iter()) {
+            *slot = match item {
+                Value::Record(r) if kinds_match(&r.values, kinds) => r.values.as_ptr() as i64,
+                _ => 0,
+            };
+            written += 1;
+        }
+    }
+    written
+}
+
 #[cfg(test)]
 mod tests {
-    use super::kinds_match;
+    use super::{kinds_match, rt_records_view};
+    use crate::native::runtime_values::{new_val, rt_drop, v};
     use crate::interp::value::Value;
+
+    #[test]
+    fn kinds_one_to_three_are_the_first_three_tags() {
+        assert_eq!([super::tag(&Value::Int(0)), super::tag(&Value::Dec(0.0)), super::tag(&Value::Bool(false))], [0, 1, 2]);
+    }
 
     #[test]
     fn kinds_must_match_the_fields() {
@@ -115,5 +182,19 @@ mod tests {
         assert!(kinds_match(&fields, 2 | 1 << 2 | 3 << 4));
         assert!(!kinds_match(&fields, 1));
         assert!(!kinds_match(&fields, 2 << 6));
+    }
+
+    #[test]
+    fn a_view_points_at_each_records_fields_and_marks_the_wrong_kinds() {
+        let shape = std::rc::Rc::new(crate::interp::value::RecordShape { ty: "P".into(), choice: None, fields: vec!["x".into()] });
+        let record = |x: Value| Value::Record(std::rc::Rc::new(crate::interp::value::RecordValue { shape: shape.clone(), values: vec![x] }));
+        let list = new_val(Value::list(vec![record(Value::Dec(1.5)), record(Value::Int(3)), Value::Nothing]));
+        let mut buffer = [7i64; 4];
+        let written = rt_records_view(2, 1, list, buffer.as_mut_ptr() as i64, 2);
+        let Value::List(xs) = v(list) else { panic!("still a list") };
+        let Value::Record(first) = &xs[0] else { panic!("a record") };
+        assert_eq!(written, 2, "no more than the buffer holds");
+        assert_eq!(buffer, [first.values.as_ptr() as i64, 0, 7, 7]);
+        rt_drop(list);
     }
 }

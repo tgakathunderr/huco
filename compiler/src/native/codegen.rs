@@ -27,7 +27,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId as ClFuncId, Linkage, Module as _};
 
 use super::codegen_rt::{all, ownership, rt_fn, RtFn, F64, I64, I8};
-use super::mir::{Arg, BinOp, Block, CheckedOp, Cmp, FailKind, Function, Inst, MTy, Module, Operand, Rt, Rvalue, Terminator, UnOp};
+use super::mir::{Arg, BinOp, Block, CheckedOp, Cmp, FailKind, Function, Inst, Local, MTy, Module, Operand, Rt, Rvalue, Terminator, UnOp};
 use super::runtime::{CALL_DEPTH, CALL_SITES, FAILING};
 use crate::interp::value::{PAYLOAD_OFFSET, VALUE_SIZE};
 use crate::interp::MAX_CALL_DEPTH;
@@ -206,6 +206,7 @@ impl<'a, 'b> FnGen<'a, 'b> {
             };
             self.b.def_var(self.vars[local], value);
         }
+        self.borrowed.extend(self.func.borrows.iter().map(|l| l.0 as usize));
         if let Some(r) = self.func.ret {
             self.b.append_block_param(self.exit, cl_type(r));
         }
@@ -334,7 +335,7 @@ impl<'a, 'b> FnGen<'a, 'b> {
             _ => self.rvalue(rv),
         };
         let Some(new) = new else { return };
-        if is_val {
+        if is_val && self.owns(l) {
             let old = self.b.use_var(self.vars[l]);
             self.drop_val(old);
         }
@@ -342,7 +343,7 @@ impl<'a, 'b> FnGen<'a, 'b> {
     }
 
     fn drop_local(&mut self, l: usize) {
-        if self.func.locals[l] != MTy::Val {
+        if self.func.locals[l] != MTy::Val || !self.owns(l) {
             return;
         }
         let v = self.b.use_var(self.vars[l]);
@@ -440,6 +441,16 @@ impl<'a, 'b> FnGen<'a, 'b> {
             Rvalue::LoadField(fields, pos, t) => {
                 let base = self.operand(*fields);
                 self.b.ins().load(cl_type(*t), MemFlagsData::trusted(), base, field_offset(*pos))
+            }
+            Rvalue::StackBuffer(words) => {
+                let slot = self.b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, words * 8, 3));
+                self.b.ins().stack_addr(I64, slot, 0)
+            }
+            Rvalue::LoadWord(buffer, index) => {
+                let (base, index) = (self.operand(*buffer), self.operand(*index));
+                let offset = self.b.ins().ishl_imm_u(index, 3);
+                let at = self.b.ins().iadd(base, offset);
+                self.b.ins().load(I64, MemFlagsData::trusted(), at, 0)
             }
         })
     }
@@ -639,9 +650,17 @@ impl<'a, 'b> FnGen<'a, 'b> {
 /// input, changed in place by a prelude phrase, or the root of a changed place.
 pub(super) fn written_locals(func: &Function) -> Vec<bool> {
     let mut written = vec![false; func.locals.len()];
+    for inst in func.blocks.iter().flat_map(|b| &b.insts) {
+        inst_writes(inst, &mut |l| written[l.0 as usize] = true);
+    }
+    written
+}
+
+/// The locals one instruction changes (see `written_locals`).
+pub(super) fn inst_writes(inst: &Inst, written: &mut dyn FnMut(Local)) {
     let mut mark = |o: &Operand| {
         if let Operand::Local(l) = o {
-            written[l.0 as usize] = true;
+            written(*l);
         }
     };
     let rvalue = |rv: &Rvalue, mark: &mut dyn FnMut(&Operand)| match rv {
@@ -656,18 +675,15 @@ pub(super) fn written_locals(func: &Function) -> Vec<bool> {
         Rvalue::RuntimeArray(Rt::Update(_) | Rt::UpdateAs(..), args, _, _) => args.iter().take(1).for_each(&mut *mark),
         _ => {}
     };
-    for inst in func.blocks.iter().flat_map(|b| &b.insts) {
-        match inst {
-            Inst::Assign(l, rv) => {
-                mark(&Operand::Local(*l));
-                rvalue(rv, &mut mark);
-            }
-            Inst::Drop(l) => mark(&Operand::Local(*l)),
-            Inst::Do(rv) => rvalue(rv, &mut mark),
-            Inst::UnwindIfFailing | Inst::StoreField(..) => {}
+    match inst {
+        Inst::Assign(l, rv) => {
+            mark(&Operand::Local(*l));
+            rvalue(rv, &mut mark);
         }
+        Inst::Drop(l) => mark(&Operand::Local(*l)),
+        Inst::Do(rv) => rvalue(rv, &mut mark),
+        Inst::UnwindIfFailing | Inst::StoreField(..) => {}
     }
-    written
 }
 
 /// Where a field's number or Boolean sits, from the start of a record's fields.

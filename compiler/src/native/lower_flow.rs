@@ -274,11 +274,12 @@ impl FnLower<'_, '_> {
             let fields = self.lw.options.get(option).and_then(|o| o.fields).unwrap_or(&[]);
             let position = fields.iter().position(|(f, _)| f.name == field.name).and_then(|p| u32::try_from(p).ok());
             let (local, lt) = self.case_var(var);
-            let v = match lt {
-                MTy::Val => self.rt_value(Rt::Field(id, position), vec![subject], MTy::Val, span),
-                t => self.rt_value(Rt::FieldAs(id, position, t), vec![subject], t, span),
+            let site = self.lw.site(span);
+            let rt = match lt {
+                MTy::Val => Rt::Field(id, position),
+                t => Rt::FieldAs(id, position, t),
             };
-            self.store(local, lt, v, lt);
+            self.emit(Inst::Assign(local, Rvalue::Runtime(rt, vec![subject], site)));
         }
     }
 

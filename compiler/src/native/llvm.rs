@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use super::codegen_rt::table;
-use super::llvm_fn::{FnEmit, RtIndex};
+use super::llvm_catch::catching_phrases;
+use super::llvm_fn::{FnEmit, RtIndex, Shared};
 use super::mir::{MTy, Module};
-use crate::interp::MAX_CALL_DEPTH;
 
 /// The LLVM type a machine value of this type is kept in.
 pub(super) fn lt(t: MTy) -> &'static str {
@@ -45,29 +45,32 @@ fn bytes(text: &str) -> String {
 pub(super) fn emit(m: &Module, src: &str, file: &str) -> String {
     let fns = table();
     let rt = RtIndex { index: fns.iter().enumerate().map(|(i, f)| (f.name, i)).collect::<HashMap<_, _>>(), len: fns.len() };
+    let shared = Shared { rt, catching: catching_phrases(m) };
     let mut ir = String::new();
     let _ = writeln!(ir, "; HUCO program {file}, made by `huco build`\n");
-    let _ = writeln!(ir, "@rt = internal global [{} x ptr] zeroinitializer, align 8", rt.len);
+    let _ = writeln!(ir, "@rt = internal global [{} x ptr] zeroinitializer, align 8", shared.rt.len);
     let _ = writeln!(ir, "@src = private constant [{} x i8] c\"{}\"", src.len(), bytes(src));
     let _ = writeln!(ir, "@file = private constant [{} x i8] c\"{}\"", file.len(), bytes(file));
-    let _ = writeln!(ir, "@huco_failing = external global i8");
-    let _ = writeln!(ir, "@huco_call_depth = external global i64");
-    let _ = writeln!(ir, "@huco_call_sites = external global [{MAX_CALL_DEPTH} x i64]\n");
+    let _ = writeln!(ir, "@huco_failing = external global i8\n");
     for (i, func) in m.functions.iter().enumerate() {
         let _ = writeln!(ir, "; {}", func.name.replace('\n', " "));
-        ir.push_str(&FnEmit::emit(m, func, i, &rt));
+        ir.push_str(&FnEmit::emit(m, func, i, &shared));
         ir.push('\n');
     }
     let _ = writeln!(
         ir,
-        "define i32 @main() {{\n  %code = call i32 @huco_aot_main(ptr @src, i64 {}, ptr @file, i64 {}, ptr @rt, i64 {}, ptr @huco_f0)\n  ret i32 %code\n}}\n",
+        "define internal void @huco_main() {{\n  call {} @huco_f0(i64 0, i64 -1)\n  ret void\n}}\n\n\
+         define i32 @main() {{\n  %code = call i32 @huco_aot_main(ptr @src, i64 {}, ptr @file, i64 {}, ptr @rt, i64 {}, ptr @huco_main)\n  ret i32 %code\n}}\n",
+        super::llvm_fn::ret_type(shared.catching[0], &m.functions[0]),
         src.len(),
         file.len(),
-        rt.len
+        shared.rt.len
     );
     ir.push_str("declare i32 @huco_aot_main(ptr, i64, ptr, i64, ptr, i64, ptr)\n");
     ir.push_str("declare void @llvm.trap() cold noreturn nounwind\n");
-    ir.push_str("declare double @llvm.fabs.f64(double)\n");
+    ir.push_str("declare double @llvm.fabs.f64(double)\ndeclare double @llvm.sqrt.f64(double)\n");
+    // Branch weights: a failure check almost never fails.
+    ir.push_str("!0 = !{!\"branch_weights\", i32 1, i32 2000}\n");
     for op in ["sadd", "ssub", "smul"] {
         let _ = writeln!(ir, "declare {{i64, i1}} @llvm.{op}.with.overflow.i64(i64, i64)");
     }
