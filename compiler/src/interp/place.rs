@@ -77,6 +77,28 @@ fn step_mut<'v>(slot: &'v mut Value, step: &Step, create: bool) -> Result<&'v mu
     }
 }
 
+/// Follows `steps` into `root` and changes what is there. `create` adds a missing
+/// map key at the last step.
+pub(crate) fn modify_value<T>(
+    root: &mut Value,
+    steps: &[Step],
+    create: bool,
+    change: impl FnOnce(&mut Value) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut slot = root;
+    let last = steps.len().saturating_sub(1);
+    for (i, step) in steps.iter().enumerate() {
+        slot = step_mut(slot, step, create && i == last)?;
+    }
+    change(slot)
+}
+
+/// Writes a value into a slot, keeping a Decimal slot a Decimal.
+pub(crate) fn write_slot(slot: &mut Value, value: Value) {
+    let old = std::mem::replace(slot, Value::Nothing);
+    *slot = coerce(&old, value);
+}
+
 impl<'p> Interpreter<'p> {
     pub(crate) fn path_of_place(&mut self, place: &'p Place) -> R<Path> {
         Ok(match place {
@@ -129,12 +151,7 @@ impl<'p> Interpreter<'p> {
                 span,
             ));
         }
-        let mut slot = &mut var.value;
-        let last = path.steps.len().saturating_sub(1);
-        for (i, step) in path.steps.iter().enumerate() {
-            slot = step_mut(slot, step, create && i == last).map_err(|m| failure(m, span))?;
-        }
-        change(slot).map_err(|m| failure(m, span))
+        modify_value(&mut var.value, &path.steps, create, change).map_err(|m| failure(m, span))
     }
 
     /// `set place to value`: creates a plain variable if none is visible.
@@ -151,8 +168,7 @@ impl<'p> Interpreter<'p> {
 
     pub(crate) fn write_path(&mut self, path: &Path, value: Value, span: Span) -> R<()> {
         self.modify(path, span, true, |slot| {
-            let old = std::mem::replace(slot, Value::Nothing);
-            *slot = coerce(&old, value);
+            write_slot(slot, value);
             Ok(())
         })
     }

@@ -1,101 +1,151 @@
-//! The native runtime: functions compiled HUCO code calls for printing, failures
-//! and prelude phrases. Messages and number formatting are shared with the
-//! interpreter, so a program prints the same thing either way.
+//! The native runtime: functions compiled HUCO code calls for output, failures,
+//! `try`, phrase calls and number phrases. Messages and formatting are shared with
+//! the interpreter, so a program behaves the same either way.
 //!
 //! Compiled code runs on one thread; the runtime's state lives in a thread-local.
+//! A failure inside a `try` sets `FAILING`, which compiled code tests after each
+//! call that can fail; outside a `try` a failure ends the program at once.
 
 use std::cell::RefCell;
-use std::io::{BufWriter, Stdout, Write};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::io::{BufRead, BufReader, BufWriter, Stdout, Write};
+use std::sync::atomic::{AtomicU8, Ordering};
 
-use super::mir::FailKind;
-use crate::interp::builtins::{next_random, seed};
+use super::mir::{FailKind, Shape};
+use super::runtime_values::{new_val, val_ref};
+use crate::ast::Type;
+use crate::interp::builtins::{next_random, seed, Host};
+use crate::interp::exec::show;
 use crate::interp::ops::{decimal_to_integer, DIVIDE_BY_ZERO, TOO_BIG};
-use crate::interp::value::{format_decimal, Value};
+use crate::interp::value::{format_decimal, text_form, Value};
 use crate::interp::{render_failure, Failure, MAX_CALL_DEPTH};
 use crate::token::Span;
 
+/// Set while a caught failure is on its way to its `try` handler.
+pub(crate) static FAILING: AtomicU8 = AtomicU8::new(0);
+
+/// What the runtime knows about the program it runs.
+pub(crate) struct Program {
+    pub file: String,
+    pub src: String,
+    pub sites: Vec<(usize, usize)>,
+    pub texts: Vec<String>,
+    pub types: Vec<Type>,
+    pub shapes: Vec<Shape>,
+    pub args: Vec<String>,
+    pub seed: Option<u64>,
+}
+
 pub(crate) struct Context {
-    file: String,
-    src: String,
-    sites: Vec<(usize, usize)>,
+    pub program: Program,
     out: BufWriter<Stdout>,
-    /// A failure message being collected after `rt_begin_fail`.
-    failing: Option<String>,
+    input: Box<dyn BufRead>,
     rng: u64,
-    depth: usize,
+    /// The site of each phrase call in progress, innermost last.
+    calls: Vec<i64>,
+    try_depth: usize,
+    caught: Option<(String, i64)>,
+    caught_site: i64,
 }
 
 thread_local! {
     static CTX: RefCell<Option<Context>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn install(file: &str, src: &str, sites: Vec<(usize, usize)>, seed_value: Option<u64>) {
+pub(crate) fn install(program: Program) {
+    let rng = seed(program.seed);
     let ctx = Context {
-        file: file.to_string(),
-        src: src.to_string(),
-        sites,
+        program,
         out: BufWriter::new(std::io::stdout()),
-        failing: None,
-        rng: seed(seed_value),
-        depth: 0,
+        input: Box::new(BufReader::new(std::io::stdin())),
+        rng,
+        calls: Vec::new(),
+        try_depth: 0,
+        caught: None,
+        caught_site: -1,
     };
+    FAILING.store(0, Ordering::Relaxed);
     CTX.with(|c| *c.borrow_mut() = Some(ctx));
 }
 
-/// Flushes output after the main program returns normally.
+/// Flushes output (after the program, and before waiting or exiting).
 pub(crate) fn finish() {
     with(|ctx| {
         let _ = ctx.out.flush();
     });
 }
 
-fn with<T>(f: impl FnOnce(&mut Context) -> T) -> Option<T> {
+pub(crate) fn with<T>(f: impl FnOnce(&mut Context) -> T) -> Option<T> {
     CTX.with(|c| c.borrow_mut().as_mut().map(f))
 }
 
-/// Writes text to the program's output, or into a failure message being built.
+/// The text with the given id (texts are registered by the compiler).
+pub(crate) fn text_of(id: i64) -> String {
+    with(|ctx| usize::try_from(id).ok().and_then(|i| ctx.program.texts.get(i)).cloned()).flatten().unwrap_or_default()
+}
+
+impl Host for Context {
+    fn rng(&mut self) -> &mut u64 {
+        &mut self.rng
+    }
+
+    fn args(&self) -> Vec<String> {
+        self.program.args.clone()
+    }
+
+    fn out(&mut self) -> &mut dyn Write {
+        &mut self.out
+    }
+
+    fn input(&mut self) -> &mut dyn BufRead {
+        &mut *self.input
+    }
+}
+
 fn put(text: &str) {
-    with(|ctx| match &mut ctx.failing {
-        Some(message) => message.push_str(text),
-        None => {
-            let _ = ctx.out.write_all(text.as_bytes());
-        }
+    with(|ctx| {
+        let _ = ctx.out.write_all(text.as_bytes());
     });
 }
 
-/// Stops the program with a failure, exactly as the interpreter reports one.
+/// Ends the program with an uncaught failure, exactly as the interpreter reports one.
 fn stop(message: String, site: i64) -> ! {
     let report = with(|ctx| {
         let _ = ctx.out.flush();
-        let (start, end) = usize::try_from(site).ok().and_then(|s| ctx.sites.get(s).copied()).unwrap_or((0, 0));
-        render_failure(&Failure { message, span: Span::new(start, end) }, &ctx.file, &ctx.src)
+        let p = &ctx.program;
+        let (start, end) = usize::try_from(site).ok().and_then(|s| p.sites.get(s).copied()).unwrap_or((0, 0));
+        render_failure(&Failure { message, span: Span::new(start, end) }, &p.file, &p.src)
     });
     eprintln!("{}", report.unwrap_or_default());
     std::process::exit(1);
 }
 
-fn or_stop<T>(result: Result<T, String>, site: i64) -> T {
-    match result {
-        Ok(v) => v,
-        Err(message) => stop(message, site),
+/// Reports a failure: caught by the innermost `try`, or the end of the program.
+pub(crate) fn fail(message: String, site: i64) {
+    let in_try = with(|ctx| ctx.try_depth > 0).unwrap_or(false);
+    if !in_try {
+        stop(message, site);
     }
+    with(|ctx| ctx.caught = Some((message, site)));
+    FAILING.store(1, Ordering::Relaxed);
 }
 
-fn to_int(result: Result<Value, String>, site: i64) -> i64 {
-    match or_stop(result, site) {
-        Value::Int(i) => i,
-        _ => stop(TOO_BIG.to_string(), site),
-    }
+/// The value of a result, or a failure (and a stand-in value).
+pub(crate) fn or_fail<T: Default>(result: Result<T, String>, site: i64) -> T {
+    result.unwrap_or_else(|message| {
+        fail(message, site);
+        T::default()
+    })
 }
 
-// ----- functions called by compiled code -----
+pub(crate) fn exit_program(code: i32) -> ! {
+    finish();
+    std::process::exit(code);
+}
 
-pub(crate) extern "C" fn rt_write_text(ptr: i64, len: i64) {
-    // SAFETY: compiled code passes the address and length of a `String` owned by
-    // the MIR module, which stays alive until the program has finished.
-    let bytes = unsafe { std::slice::from_raw_parts(ptr as usize as *const u8, len as usize) };
-    put(&String::from_utf8_lossy(bytes));
+// ----- output -----
+
+pub(crate) extern "C" fn rt_write_text(id: i64) {
+    put(&text_of(id));
 }
 
 pub(crate) extern "C" fn rt_write_int(x: i64) {
@@ -110,43 +160,61 @@ pub(crate) extern "C" fn rt_write_bool(b: u8) {
     put(if b != 0 { "true" } else { "false" });
 }
 
+pub(crate) extern "C" fn rt_write_val(v: i64) {
+    // SAFETY: compiled code passes a live value it owns (see runtime_values).
+    put(&text_form(unsafe { val_ref(v) }));
+}
+
 pub(crate) extern "C" fn rt_newline() {
     put("\n");
 }
 
-pub(crate) extern "C" fn rt_begin_fail() {
-    with(|ctx| ctx.failing = Some(String::new()));
-}
-
-pub(crate) extern "C" fn rt_end_fail(site: i64) {
-    let message = with(|ctx| ctx.failing.take()).flatten().unwrap_or_default();
-    stop(message, site);
-}
+// ----- failures -----
 
 pub(crate) extern "C" fn rt_fail(kind: i64, site: i64) {
     let message = match kind {
         k if k == FailKind::TooBig as i64 => TOO_BIG.to_string(),
         k if k == FailKind::DivideByZero as i64 => DIVIDE_BY_ZERO.to_string(),
         k if k == FailKind::ZeroStep as i64 => "The step of a counting loop can't be 0.".to_string(),
-        k if k == FailKind::CallDepth as i64 => {
-            format!("Phrases called each other too deeply (more than {MAX_CALL_DEPTH} calls at once).")
-        }
-        _ => "The phrase finished without giving back a value.".to_string(),
+        _ => format!("Phrases called each other too deeply (more than {MAX_CALL_DEPTH} calls at once)."),
     };
-    stop(message, site);
+    fail(message, site);
 }
 
-pub(crate) extern "C" fn rt_exit(code: i64) {
-    finish();
-    std::process::exit(i32::from(u8::try_from(code).unwrap_or(1)));
+pub(crate) extern "C" fn rt_fail_no_value(id: i64) {
+    let site = with(|ctx| ctx.calls.last().copied()).flatten().unwrap_or(-1);
+    fail(text_of(id), site);
 }
+
+pub(crate) extern "C" fn rt_fail_value(v: i64, site: i64) {
+    // SAFETY: as in `rt_write_val`.
+    fail(text_form(unsafe { val_ref(v) }), site);
+}
+
+pub(crate) extern "C" fn rt_check_failed(id: i64, site: i64) {
+    fail(format!("This check failed: {}", text_of(id)), site);
+}
+
+pub(crate) extern "C" fn rt_check_failed_sides(id: i64, left: i64, right: i64, site: i64) {
+    // SAFETY: as in `rt_write_val`.
+    let (l, r) = unsafe { (val_ref(left), val_ref(right)) };
+    let details = format!("The left side is {} and the right side is {}.", show(l), show(r));
+    fail(format!("This check failed: {}\n{details}", text_of(id)), site);
+}
+
+pub(crate) extern "C" fn rt_no_case_matches(v: i64, site: i64) {
+    // SAFETY: as in `rt_write_val`.
+    fail(format!("No case matches {}.", show(unsafe { val_ref(v) })), site);
+}
+
+// ----- phrase calls and `try` -----
 
 pub(crate) extern "C" fn rt_enter_call(site: i64) {
     let too_deep = with(|ctx| {
-        if ctx.depth >= MAX_CALL_DEPTH {
+        if ctx.calls.len() >= MAX_CALL_DEPTH {
             return true;
         }
-        ctx.depth += 1;
+        ctx.calls.push(site);
         false
     });
     if too_deep == Some(true) {
@@ -155,7 +223,45 @@ pub(crate) extern "C" fn rt_enter_call(site: i64) {
 }
 
 pub(crate) extern "C" fn rt_leave_call() {
-    with(|ctx| ctx.depth = ctx.depth.saturating_sub(1));
+    with(|ctx| ctx.calls.pop());
+}
+
+pub(crate) extern "C" fn rt_try_begin() {
+    with(|ctx| ctx.try_depth += 1);
+}
+
+pub(crate) extern "C" fn rt_try_end() {
+    with(|ctx| ctx.try_depth = ctx.try_depth.saturating_sub(1));
+}
+
+pub(crate) extern "C" fn rt_take_failure() -> i64 {
+    let (message, site) = with(|ctx| {
+        ctx.try_depth = ctx.try_depth.saturating_sub(1);
+        ctx.caught.take()
+    })
+    .flatten()
+    .unwrap_or_default();
+    with(|ctx| ctx.caught_site = site);
+    FAILING.store(0, Ordering::Relaxed);
+    new_val(Value::text(message))
+}
+
+pub(crate) extern "C" fn rt_take_failure_site() -> i64 {
+    with(|ctx| ctx.caught_site).unwrap_or(-1)
+}
+
+pub(crate) extern "C" fn rt_raise(message: i64, site: i64) {
+    // SAFETY: as in `rt_write_val`.
+    fail(text_form(unsafe { val_ref(message) }), site);
+}
+
+// ----- numbers -----
+
+fn to_int(result: Result<Value, String>, site: i64) -> i64 {
+    match or_fail(result.map(Some), site) {
+        Some(Value::Int(i)) => i,
+        _ => 0,
+    }
 }
 
 pub(crate) extern "C" fn rt_pow_int(x: i64, y: i64, site: i64) -> i64 {
@@ -163,7 +269,7 @@ pub(crate) extern "C" fn rt_pow_int(x: i64, y: i64, site: i64) -> i64 {
         Ok(y) => x.checked_pow(y).ok_or_else(|| TOO_BIG.to_string()),
         Err(_) => Err("A whole-number power must be 0 or more; use Decimals for other powers.".to_string()),
     };
-    or_stop(result, site)
+    or_fail(result, site)
 }
 
 pub(crate) extern "C" fn rt_pow_dec(x: f64, y: f64) -> f64 {
@@ -172,7 +278,8 @@ pub(crate) extern "C" fn rt_pow_dec(x: f64, y: f64) -> f64 {
 
 pub(crate) extern "C" fn rt_sqrt(x: f64, site: i64) -> f64 {
     if x < 0.0 {
-        stop("A negative number has no square root.".to_string(), site);
+        fail("A negative number has no square root.".to_string(), site);
+        return 0.0;
     }
     x.sqrt()
 }
@@ -195,7 +302,8 @@ pub(crate) extern "C" fn rt_trunc(x: f64, site: i64) -> i64 {
 
 pub(crate) extern "C" fn rt_random_int(lo: i64, hi: i64, site: i64) -> i64 {
     if lo > hi {
-        stop(format!("The lowest number ({lo}) is more than the highest ({hi})."), site);
+        fail(format!("The lowest number ({lo}) is more than the highest ({hi})."), site);
+        return 0;
     }
     let width = (hi as i128 - lo as i128 + 1) as u128;
     let r = with(|ctx| next_random(&mut ctx.rng)).unwrap_or(0) as u128 % width;
@@ -205,16 +313,4 @@ pub(crate) extern "C" fn rt_random_int(lo: i64, hi: i64, site: i64) -> i64 {
 pub(crate) extern "C" fn rt_random_dec() -> f64 {
     let r = with(|ctx| next_random(&mut ctx.rng)).unwrap_or(0);
     (r >> 11) as f64 / (1u64 << 53) as f64
-}
-
-pub(crate) extern "C" fn rt_time() -> f64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
-}
-
-pub(crate) extern "C" fn rt_wait(seconds: f64, site: i64) {
-    if !(0.0..=1e9).contains(&seconds) {
-        stop("The time to wait must be a positive number of seconds.".to_string(), site);
-    }
-    finish();
-    std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
 }

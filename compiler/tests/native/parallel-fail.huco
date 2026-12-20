@@ -1,0 +1,12 @@
+-- Every statement of a parallel block runs; the first failure is reported after.
+to find half of n (Integer), giving Integer:
+    if n is 0:
+        fail with "No half of {n}."
+    return quotient of n and 2
+
+do these at the same time:
+    say "one"
+    set first to half of 0
+    say "three"
+    set second to item 9 of a list of 1 and 2
+say "not reached"

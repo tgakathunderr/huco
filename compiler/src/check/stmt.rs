@@ -28,6 +28,7 @@ impl Body<'_, '_> {
             StmtKind::Set { place, ty, value } => self.check_set(place, ty.as_ref(), value),
             StmtKind::Let { name, ty, value } => {
                 let t = self.typed_value(ty.as_ref(), value);
+                self.note_var(name.span, &t);
                 self.define(&name.name, t, Origin::Let);
             }
             StmtKind::Add { value, target } => self.check_add(value, target),
@@ -59,6 +60,9 @@ impl Body<'_, '_> {
             StmtKind::Depending { subject, cases, otherwise } => self.check_depending(subject, cases, otherwise.as_ref()),
             StmtKind::Try { body, problem, handler } => {
                 self.scoped(body, Vec::new());
+                if let Some(p) = problem {
+                    self.note_var(p.span, &Ty::Text);
+                }
                 let vars = problem.iter().map(|p| (p.name.clone(), Ty::Text, Origin::Let)).collect();
                 self.scoped(handler, vars);
             }
@@ -117,6 +121,7 @@ impl Body<'_, '_> {
         };
         let Some(var) = self.lookup(&id.name).cloned() else {
             let t = self.typed_value(ty, value);
+            self.note_var(id.span, &t);
             self.define(&id.name, t, Origin::Set);
             return;
         };
@@ -255,6 +260,10 @@ impl Body<'_, '_> {
                 Ty::Error
             }
         };
+        self.note_var(var.span, &elem);
+        if let Some(p) = position {
+            self.note_var(p.span, &Ty::Int);
+        }
         let mut vars = vec![(var.name.clone(), elem, Origin::Loop)];
         vars.extend(position.map(|p| (p.name.clone(), Ty::Int, Origin::Loop)));
         self.in_loop(|b| b.scoped(body, vars));
@@ -268,6 +277,8 @@ impl Body<'_, '_> {
             let message = format!("`for each … and … in` goes through a map, but this is {}.", a(&self.show(&it)));
             self.error("E0202", message, iter.span);
         }
+        self.note_var(key.span, &k);
+        self.note_var(value.span, &v);
         let vars = vec![(key.name.clone(), k, Origin::Loop), (value.name.clone(), v, Origin::Loop)];
         self.in_loop(|b| b.scoped(body, vars));
     }
@@ -281,6 +292,7 @@ impl Body<'_, '_> {
                 self.unify_at(&ft, &t, e);
             }
         }
+        self.note_var(var.span, &ft);
         self.in_loop(|b| b.scoped(body, vec![(var.name.clone(), ft, Origin::Loop)]));
     }
 
@@ -391,6 +403,7 @@ impl Body<'_, '_> {
                     Ty::Error
                 }
             };
+            self.note_var(name.span, &ty);
             self.define(&name.name, ty, Origin::Let);
         }
         Some(id.name.clone())

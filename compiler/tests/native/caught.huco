@@ -1,0 +1,57 @@
+-- Failures caught by `try`, deep inside phrases, in loops and with `or else`.
+to withdraw amount (Decimal) from balance (changing Decimal):
+    subtract amount from balance
+    if balance is less than 0.0:
+        fail with "Overdrawn by {0.0 minus balance}."
+
+to find half of n (Integer), giving Integer:
+    if n is 0:
+        fail with "No half of zero."
+    return quotient of n and 2
+
+to find quarter of n (Integer), giving Integer:
+    return half of half of n
+
+set money to 10.0
+try:
+    withdraw 25.0 from money
+    say "not printed"
+if it fails with problem:
+    say "caught: {problem}"
+say "money is {money}"
+
+set names to a list of "ann" and "bo"
+try:
+    say item 5 of names
+if it fails with problem:
+    say problem
+
+set total to 0
+for each n in a list of 8, 0, 12 and 1:
+    try:
+        add quarter of n to total
+    if it fails with problem:
+        say "skipped: {problem}"
+        skip
+    say "running total {total}"
+
+set safe to half of 0 or else 99
+say safe
+set fine to half of 10 or else 99
+say fine
+
+repeat 3 times:
+    try:
+        stop
+    if it fails:
+        say "never"
+say "left the loop"
+
+try:
+    try:
+        set x to quarter of 0
+    if it fails with inner:
+        fail with "again: {inner}"
+if it fails with outer:
+    say outer
+say "done"

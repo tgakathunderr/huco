@@ -1,0 +1,3 @@
+-- The words after the file name reach the program.
+for each word in command-line arguments:
+    say word

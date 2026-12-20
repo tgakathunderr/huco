@@ -2,10 +2,15 @@
 //! to machine code with Cranelift and run in memory.
 
 mod codegen;
+mod codegen_rt;
 mod lower;
+mod lower_call;
 mod lower_expr;
+mod lower_flow;
+mod lower_stmt;
 pub mod mir;
 mod runtime;
+mod runtime_values;
 
 pub use lower::{lower_program, Unsupported};
 
@@ -21,15 +26,32 @@ pub enum NativeError {
     Codegen(String),
 }
 
+/// What a native run needs besides the checked program.
+pub struct RunInfo<'a> {
+    pub src: &'a str,
+    pub file: &'a str,
+    pub args: Vec<String>,
+    pub seed: Option<u64>,
+}
+
 /// Compiles a checked program to machine code and runs it.
 ///
 /// On success the program has finished normally. A failure or `end program`
 /// inside the program ends the process with the right exit code, the same way
 /// the interpreter's `huco run` does.
-pub fn run(parsed: &ParseOutput, info: &TypeInfo, src: &str, file: &str, seed: Option<u64>) -> Result<(), NativeError> {
-    let module = lower_program(&parsed.program, &parsed.tables, info, src).map_err(NativeError::Unsupported)?;
+pub fn run(parsed: &ParseOutput, info: &TypeInfo, run: RunInfo) -> Result<(), NativeError> {
+    let module = lower_program(&parsed.program, &parsed.tables, info, run.src).map_err(NativeError::Unsupported)?;
     let compiled = codegen::compile(&module).map_err(NativeError::Codegen)?;
-    runtime::install(file, src, module.sites.clone(), seed);
+    runtime::install(runtime::Program {
+        file: run.file.to_string(),
+        src: run.src.to_string(),
+        sites: module.sites,
+        texts: module.texts,
+        types: module.types,
+        shapes: module.shapes,
+        args: run.args,
+        seed: run.seed,
+    });
     compiled.run_main();
     runtime::finish();
     Ok(())

@@ -48,9 +48,15 @@ pub struct TypeInfo {
     pub calls: HashMap<(usize, usize), usize>,
     /// The return type of each user phrase, written or inferred.
     pub returns: HashMap<usize, Ty>,
+    /// The type of each variable, by the span of the name that makes it.
+    pub vars: HashMap<(usize, usize), Ty>,
 }
 
 impl TypeInfo {
+    pub fn var(&self, span: Span) -> Option<&Ty> {
+        self.vars.get(&(span.start, span.end))
+    }
+
     pub fn expr(&self, span: Span) -> Option<&Ty> {
         self.exprs.get(&(span.start, span.end))
     }

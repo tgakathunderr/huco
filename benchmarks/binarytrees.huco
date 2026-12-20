@@ -1,0 +1,29 @@
+-- Benchmark: binary trees. Builds and walks about 700,000 tree nodes
+-- (allocation, choices with data and recursion).
+a Tree is one of:
+    a Leaf with size (Integer)
+    a Node with left (Tree) and right (Tree)
+
+to find tree of depth d (Integer), giving Tree:
+    if d is 0:
+        return a new Leaf with size 1
+    let smaller be d minus 1
+    return a new Node with left (tree of depth smaller) and right (tree of depth smaller)
+
+to find nodes in tree (Tree), giving Integer:
+    depending on tree:
+        Leaf with size s:
+            return s
+        Node with left l and right r:
+            return 1 plus (nodes in l) plus (nodes in r)
+
+set deepest to 12
+let long-lived be tree of depth deepest
+for each half from 2 to 6:
+    let depth be half times 2
+    let count be power of 2 and (deepest minus depth plus 4)
+    set total to 0
+    repeat count times:
+        add nodes in (tree of depth depth) to total
+    say "{count} trees of depth {depth}: {total} nodes"
+say "long-lived tree of depth {deepest}: {nodes in long-lived} nodes"

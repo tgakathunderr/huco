@@ -7,10 +7,10 @@
 pub(crate) mod builtins;
 mod call;
 mod env;
-mod eval;
-mod exec;
+pub(crate) mod eval;
+pub(crate) mod exec;
 pub mod ops;
-mod place;
+pub(crate) mod place;
 pub mod value;
 
 use std::collections::HashMap;

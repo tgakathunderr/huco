@@ -2,16 +2,23 @@
 //! numbered locals, with explicit control flow and explicit failure checks.
 //!
 //! Every HUCO rule that needs a decision (flexible literals, loops, checked
-//! arithmetic, which overload) is settled when lowering to MIR, so code
-//! generation is a direct translation.
+//! arithmetic, which overload, how a value is stored) is settled when lowering
+//! to MIR, so code generation is a direct translation.
+//!
+//! Integers, Decimals and Booleans are machine values. Everything else (text,
+//! lists, sets, maps, records, choices, `T or nothing`, generic values) is a
+//! `Val`: a pointer to a reference-counted runtime value that its local owns.
 
 use std::fmt;
+
+use crate::ast::Type;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MTy {
     Int,
     Dec,
     Bool,
+    Val,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -35,47 +42,45 @@ pub enum Operand {
     Bool(bool),
 }
 
-/// Operations that cannot fail.
+/// Operations on machine values that cannot fail.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinOp {
     AddDec,
     SubDec,
     MulDec,
-    /// Compare with the given predicate; both operands have the given type.
+    /// Compare two machine values of the given type.
     Cmp(Cmp, MTy),
     MinInt,
     MaxInt,
+    MinDec,
+    MaxDec,
     /// Integer addition known not to overflow (or whose overflow is tested separately).
     AddWrapInt,
     /// Whether an Integer addition would overflow.
     AddOverflowsInt,
-    MinDec,
-    MaxDec,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i64)]
 pub enum Cmp {
-    Eq,
-    Ne,
-    Lt,
-    Gt,
-    Le,
-    Ge,
+    Eq = 0,
+    Ne = 1,
+    Lt = 2,
+    Gt = 3,
+    Le = 4,
+    Ge = 5,
 }
 
-/// Operations that fail with a HUCO failure message (spec §4.10).
+/// Operations on machine values that fail with a HUCO failure message (spec §4.10).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckedOp {
-    /// Fails with "This number got too big for an Integer."
     AddInt,
     SubInt,
     MulInt,
     NegInt,
     AbsInt,
-    /// Fail on a zero divisor, then on overflow.
     Quotient,
     Remainder,
-    /// Decimal division: fails on a zero divisor.
     DivDec,
 }
 
@@ -83,69 +88,8 @@ pub enum CheckedOp {
 pub enum UnOp {
     NegDec,
     AbsDec,
-    SqrtDec,
     Not,
     IntToDec,
-}
-
-/// Runtime functions (src/native/runtime.rs).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rt {
-    WriteText(u32),
-    WriteInt,
-    WriteDec,
-    WriteBool,
-    Newline,
-    /// Starts collecting a failure message; the writes that follow go into it.
-    BeginFail,
-    /// Ends the program with the collected failure message.
-    EndFail,
-    /// `end program with code n`.
-    Exit,
-    PowInt,
-    PowDec,
-    Round,
-    Floor,
-    /// `as Integer` on a Decimal: truncates; fails if out of range.
-    Trunc,
-    Ceiling,
-    RandomInt,
-    RandomDec,
-    Time,
-    Wait,
-    SqrtChecked,
-    /// Enters a phrase call; fails past the call depth limit.
-    EnterCall,
-    LeaveCall,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Rvalue {
-    Use(Operand),
-    Binary(BinOp, Operand, Operand),
-    Unary(UnOp, Operand),
-    Checked(CheckedOp, Operand, Operand, Site),
-    Call(FuncId, Vec<Operand>),
-    /// A runtime function that gives back a value; `Site` is for its failures.
-    Runtime(Rt, Vec<Operand>, Site),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Inst {
-    Assign(Local, Rvalue),
-    /// A call whose result is not used.
-    Do(Rvalue),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Terminator {
-    Jump(BlockId),
-    Branch(Operand, BlockId, BlockId),
-    Return(Option<Operand>),
-    /// Fails with a fixed message (e.g. a counting loop's step of 0).
-    Fail(FailKind, Site),
-    /// After `end program` or `EndFail`: control never gets here.
-    Unreachable,
 }
 
 /// Fixed failure messages known to the runtime.
@@ -155,32 +99,185 @@ pub enum FailKind {
     TooBig = 0,
     DivideByZero = 1,
     ZeroStep = 2,
-    NoReturnValue = 3,
-    CallDepth = 4,
+    CallDepth = 3,
+}
+
+/// How a place is changed (`set`, `add`, `remove` …), for `Rt::Update`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i64)]
+pub enum UpdateOp {
+    Set = 0,
+    Add = 1,
+    Subtract = 2,
+    Multiply = 3,
+    Divide = 4,
+    RemoveItem = 5,
+    Remove = 6,
+}
+
+/// Runtime functions (src/native/runtime*.rs). Numbers inside a variant are
+/// passed to the function as constants: text ids, type ids, shape ids and codes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rt {
+    // ----- output -----
+    WriteText(u32),
+    WriteInt,
+    WriteDec,
+    WriteBool,
+    WriteVal,
+    Newline,
+    // ----- failures -----
+    Fail(FailKind),
+    /// "The phrase … finished without giving back a value", reported at the call.
+    FailNoValue(u32),
+    /// `fail E`: the message is the text form of a value.
+    FailValue,
+    /// `check that …` failed; the text id is the condition's source.
+    CheckFailed(u32),
+    /// As `CheckFailed`, showing both sides of a comparison.
+    CheckFailedSides(u32),
+    /// `depending on` found no case for a value.
+    NoCaseMatches,
+    // ----- numbers -----
+    PowInt,
+    PowDec,
+    Round,
+    Floor,
+    Ceiling,
+    Trunc,
+    RandomInt,
+    RandomDec,
+    SqrtChecked,
+    // ----- phrase calls and `try` -----
+    EnterCall,
+    LeaveCall,
+    TryBegin,
+    TryEnd,
+    /// The message of the failure just caught (a Text value); leaves the `try`.
+    TakeFailure,
+    /// The site of the failure just caught.
+    TakeFailureSite,
+    /// Fails again with a message and a site (both operands).
+    Raise,
+    // ----- values -----
+    Text(u32),
+    BoxInt,
+    BoxDec,
+    BoxBool,
+    NothingVal,
+    UnboxInt,
+    UnboxDec,
+    UnboxBool,
+    ToText,
+    Concat,
+    Convert(u32),
+    IsType(u32),
+    IsNothing,
+    Equal,
+    Compare(Cmp),
+    Contains,
+    MakeList,
+    MakeSet,
+    MakeMap,
+    MakeRecord(u32),
+    Item,
+    ItemInt,
+    Field(u32),
+    /// Is this a record or option with the given name (text id)? `true`: options only.
+    RecordIs(u32, bool),
+    /// Changes the value in a variable along a path of steps.
+    Update(UpdateOp),
+    /// A prelude phrase (text id of its call pattern, mask of `changing` inputs).
+    Builtin(u32, u32),
+    /// What `for each` goes through: a list of items, keys or characters.
+    Iter,
+    Len,
+    ItemAt,
+    PairKey,
+    PairValue,
+}
+
+/// An argument to a user phrase: a value, or a variable a `changing` input changes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Arg {
+    Value(Operand),
+    ByRef(Local),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Rvalue {
+    Use(Operand),
+    Binary(BinOp, Operand, Operand),
+    Unary(UnOp, Operand),
+    Checked(CheckedOp, Operand, Operand, Site),
+    Call(FuncId, Vec<Arg>),
+    /// A runtime function; `Site` is where its failures are reported.
+    Runtime(Rt, Vec<Operand>, Site),
+    /// A runtime function that also takes an array of values (items, steps, arguments).
+    RuntimeArray(Rt, Vec<Operand>, Vec<Operand>, Site),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Inst {
+    Assign(Local, Rvalue),
+    /// A computation whose result is not used.
+    Do(Rvalue),
+    /// Releases a value early (a temporary at the end of its statement).
+    Drop(Local),
+    /// After a phrase call: if it failed inside a `try`, go to the handler.
+    UnwindIfFailing,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Terminator {
+    Jump(BlockId),
+    Branch(Operand, BlockId, BlockId),
+    Return(Option<Operand>),
+    /// After a failure: go to the `try` handler, or leave the phrase.
+    Unwind,
+    /// Control never gets here.
+    Unreachable,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     pub insts: Vec<Inst>,
     pub term: Terminator,
+    /// The `try` handler for failures in this block; `None` leaves the phrase.
+    pub on_fail: Option<BlockId>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Function {
     pub name: String,
     pub params: Vec<Local>,
+    /// For each parameter: is it a `changing` input (passed by reference)?
+    pub changing: Vec<bool>,
     pub locals: Vec<MTy>,
     pub ret: Option<MTy>,
     pub blocks: Vec<Block>,
 }
 
+/// The shape of a record type or choice option, for building values.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shape {
+    pub name: String,
+    pub choice: Option<String>,
+    pub fields: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Module {
-    pub functions: Vec<Function>,
     /// Function 0 is the main program.
+    pub functions: Vec<Function>,
     pub texts: Vec<String>,
     /// Source spans (start, end) of each failure site.
     pub sites: Vec<(usize, usize)>,
+    /// Types used by `as` and `is` tests.
+    pub types: Vec<Type>,
+    pub shapes: Vec<Shape>,
+    /// Whether the program catches failures (`try`, `or else`, parallel blocks).
+    pub catches: bool,
 }
 
 impl fmt::Display for Operand {
@@ -205,8 +302,11 @@ impl fmt::Display for Rvalue {
             Rvalue::Binary(op, a, b) => write!(f, "{op:?}({a}, {b})"),
             Rvalue::Unary(op, a) => write!(f, "{op:?}({a})"),
             Rvalue::Checked(op, a, b, s) => write!(f, "{op:?}({a}, {b}) @{}", s.0),
-            Rvalue::Call(id, args) => write!(f, "call f{}({})", id.0, operands(args)),
+            Rvalue::Call(id, args) => write!(f, "call f{}({args:?})", id.0),
             Rvalue::Runtime(rt, args, s) => write!(f, "rt {rt:?}({}) @{}", operands(args), s.0),
+            Rvalue::RuntimeArray(rt, args, items, s) => {
+                write!(f, "rt {rt:?}({}; [{}]) @{}", operands(args), operands(items), s.0)
+            }
         }
     }
 }
@@ -214,14 +314,16 @@ impl fmt::Display for Rvalue {
 impl fmt::Display for Module {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (i, func) in self.functions.iter().enumerate() {
-            let params: Vec<String> = func.params.iter().map(|p| format!("_{}: {:?}", p.0, func.locals[p.0 as usize])).collect();
+            let params: Vec<String> =
+                func.params.iter().map(|p| format!("_{}: {:?}", p.0, func.locals[p.0 as usize])).collect();
             writeln!(f, "f{i} {}({}) -> {:?}", func.name, params.join(", "), func.ret)?;
             for (b, block) in func.blocks.iter().enumerate() {
-                writeln!(f, "  b{b}:")?;
+                writeln!(f, "  b{b} (on fail {:?}):", block.on_fail)?;
                 for inst in &block.insts {
                     match inst {
                         Inst::Assign(l, rv) => writeln!(f, "    _{} = {rv}", l.0)?,
                         Inst::Do(rv) => writeln!(f, "    {rv}")?,
+                        other => writeln!(f, "    {other:?}")?,
                     }
                 }
                 writeln!(f, "    {:?}", block.term)?;

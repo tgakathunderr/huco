@@ -193,7 +193,7 @@ set total to sum of readings on the graphics card
 | **6. Tooling** | LSP, formatter, package manager, standard library (files, HTTP, JSON) | Someone can build a small web service in HUCO |
 | **7. Self-host / ecosystem** | Compiler partly in HUCO, C interop, concurrency, optional CUDA (PTX) backend | — |
 
-Status: Phases 0, 1 and 2 are done (spec, interpreter, type checker). Phase 3 has started: MIR and a Cranelift JIT run the scalar subset (numbers, Booleans, control flow, phrases) 120–195x faster than the interpreter on `benchmarks/`; text, collections and reference counting are next. GPU support comes after the native backends because it reuses their MIR.
+Status: Phases 0, 1 and 2 are done (spec, interpreter, type checker). Phase 3 compiles the whole language: MIR, a Cranelift JIT, and a runtime of reference-counted values shared with the interpreter. All 30 examples run natively with the interpreter's exact output and failure reports. Against LLVM-compiled reference programs (`benchmarks/reference/`, Rust `-O`, standing in for C), native code is 1.5x on mandelbrot, 1.6x on primes and 4.5x on fib, but 13x on binary-trees and 41x on n-body: every field read and record update goes through the runtime and allocates a box. Meeting the 2x goal needs records with fixed layouts read inline, unboxed lists of numbers, and cheaper phrase calls. GPU support comes after the native backends because it reuses their MIR.
 
 Phase 1 is deliberately an interpreter. It is the cheapest way to find out whether the *syntax* works before spending effort on code generation.
 

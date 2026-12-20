@@ -48,11 +48,13 @@ pub(crate) struct Body<'c, 'p> {
     empties: Vec<(Ty, Span, &'static str)>,
     /// Every expression's type, settled at the end and handed to the checker.
     seen: Vec<(Span, Ty)>,
+    /// Every variable's type, by the span of the name that makes it.
+    seen_vars: Vec<(Span, Ty)>,
 }
 
 impl<'c, 'p> Body<'c, 'p> {
     pub fn new(ck: &'c mut Checker<'p>, ret: Return) -> Self {
-        Body { ck, subst: Subst::default(), scopes: vec![Vec::new()], params: HashMap::new(), ret, loops: 0, empties: Vec::new(), seen: Vec::new() }
+        Body { ck, subst: Subst::default(), scopes: vec![Vec::new()], params: HashMap::new(), ret, loops: 0, empties: Vec::new(), seen: Vec::new(), seen_vars: Vec::new() }
     }
 
     pub fn check_main(mut self, stmts: &[&Stmt]) {
@@ -74,6 +76,7 @@ impl<'c, 'p> Body<'c, 'p> {
             let PatPart::Slot { name, ty, changing } = part else { continue };
             let t = self.lower_def(ty, &mut unknown);
             let origin = if *changing { Origin::ChangingInput } else { Origin::Input };
+            self.note_var(name.span, &t);
             self.define(&name.name, t, origin);
         }
         let ty = match (&def.sig.giving, def.sig.kind) {
@@ -108,6 +111,10 @@ impl<'c, 'p> Body<'c, 'p> {
             let ty = self.subst.zonk(&ty);
             self.ck.info.exprs.insert((span.start, span.end), ty);
         }
+        for (span, ty) in std::mem::take(&mut self.seen_vars) {
+            let ty = self.subst.zonk(&ty);
+            self.ck.info.vars.insert((span.start, span.end), ty);
+        }
         for (ty, span, kind) in std::mem::take(&mut self.empties) {
             if self.subst.has_unknowns(&ty) {
                 self.ck.diags.push(
@@ -120,6 +127,11 @@ impl<'c, 'p> Body<'c, 'p> {
 
     pub fn note_type(&mut self, span: Span, ty: Ty) {
         self.seen.push((span, ty));
+    }
+
+    /// Records the type of the variable a name makes, for later stages.
+    pub fn note_var(&mut self, span: Span, ty: &Ty) {
+        self.seen_vars.push((span, ty.clone()));
     }
 
     pub fn note_empty(&mut self, ty: Ty, span: Span, kind: &'static str) {

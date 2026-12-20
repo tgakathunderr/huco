@@ -5,7 +5,7 @@
 //! by the caller.
 
 use std::cmp::Ordering;
-use std::io::{ErrorKind, Write};
+use std::io::{BufRead, ErrorKind, Write};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -29,16 +29,57 @@ pub(crate) fn next_random(state: &mut u64) -> u64 {
     state.wrapping_mul(0x2545_F491_4F6C_DD1D)
 }
 
-pub(crate) fn call_builtin(interp: &mut Interpreter, name: &str, args: &mut [Value], span: Span) -> R<Value> {
-    let found = numbers(interp, name, args).or_else(|| collections(name, args)).or_else(|| text(name, args));
+/// What a built-in phrase needs from whoever runs the program: the interpreter, or
+/// the native runtime.
+pub(crate) trait Host {
+    fn rng(&mut self) -> &mut u64;
+    fn args(&self) -> Vec<String>;
+    fn out(&mut self) -> &mut dyn Write;
+    fn input(&mut self) -> &mut dyn BufRead;
+}
+
+/// Why a built-in phrase did not give back a value.
+#[derive(Debug)]
+pub(crate) enum BuiltinError {
+    Fail(String),
+    Exit(i32),
+    Missing,
+}
+
+/// Runs a built-in phrase. `changing` arguments are changed in `args`.
+pub(crate) fn run_builtin(host: &mut dyn Host, name: &str, args: &mut [Value]) -> Result<Value, BuiltinError> {
+    let found = numbers(host, name, args).or_else(|| collections(name, args)).or_else(|| text(name, args));
     let result = match found {
         Some(result) => result,
-        None => match system(interp, name, args)? {
-            Some(result) => result,
-            None => return Err(failure(format!("The built-in phrase `{name}` is not available yet."), span)),
-        },
+        None => system(host, name, args)?.ok_or(BuiltinError::Missing)?,
     };
-    result.map_err(|m| failure(m, span))
+    result.map_err(BuiltinError::Fail)
+}
+
+pub(crate) fn call_builtin(interp: &mut Interpreter, name: &str, args: &mut [Value], span: Span) -> R<Value> {
+    run_builtin(interp, name, args).map_err(|e| match e {
+        BuiltinError::Fail(m) => failure(m, span),
+        BuiltinError::Exit(code) => Interrupt::Exit(code),
+        BuiltinError::Missing => failure(format!("The built-in phrase `{name}` is not available yet."), span),
+    })
+}
+
+impl Host for Interpreter<'_> {
+    fn rng(&mut self) -> &mut u64 {
+        &mut self.rng
+    }
+
+    fn args(&self) -> Vec<String> {
+        self.args.clone()
+    }
+
+    fn out(&mut self) -> &mut dyn Write {
+        &mut *self.out
+    }
+
+    fn input(&mut self) -> &mut dyn BufRead {
+        &mut *self.input
+    }
 }
 
 // ----- argument helpers -----
@@ -94,7 +135,7 @@ fn extreme(xs: &[Value], want: Ordering) -> Out {
 
 // ----- groups -----
 
-fn numbers(interp: &mut Interpreter, name: &str, a: &[Value]) -> Option<Out> {
+fn numbers(host: &mut dyn Host, name: &str, a: &[Value]) -> Option<Out> {
     Some(match name {
         "quotient of _ and _" | "remainder of _ and _" => (|| {
             let (x, y) = (int(&a[0])?, int(&a[1])?);
@@ -129,10 +170,10 @@ fn numbers(interp: &mut Interpreter, name: &str, a: &[Value]) -> Option<Out> {
                 return Err(format!("The lowest number ({lo}) is more than the highest ({hi})."));
             }
             let width = (hi as i128 - lo as i128 + 1) as u128;
-            let r = (next_random(&mut interp.rng) as u128) % width;
+            let r = (next_random(host.rng()) as u128) % width;
             Ok(Value::Int((lo as i128 + r as i128) as i64))
         })(),
-        "random decimal" => Ok(Value::Dec((next_random(&mut interp.rng) >> 11) as f64 / (1u64 << 53) as f64)),
+        "random decimal" => Ok(Value::Dec((next_random(host.rng()) >> 11) as f64 / (1u64 << 53) as f64)),
         _ => return None,
     })
 }
@@ -249,10 +290,10 @@ fn read_file(path: &str) -> Result<String, String> {
 }
 
 /// Phrases that touch the outside world. `Err` here is only for `end program`.
-fn system(interp: &mut Interpreter, name: &str, a: &[Value]) -> Result<Option<Out>, Interrupt> {
+fn system(host: &mut dyn Host, name: &str, a: &[Value]) -> Result<Option<Out>, BuiltinError> {
     let path = || txt(a.last().unwrap_or(&Value::Nothing)).map(str::to_string);
     Ok(Some(match name {
-        "answer to _" => answer(interp, &a[0]),
+        "answer to _" => answer(host, &a[0]),
         "contents of file _" => path().and_then(|p| read_file(&p)).map(Value::text),
         "lines of file _" => path().and_then(|p| read_file(&p)).map(|s| texts(s.lines())),
         "save _ to file _" | "append _ to file _" => (|| {
@@ -277,11 +318,11 @@ fn system(interp: &mut Interpreter, name: &str, a: &[Value]) -> Result<Option<Ou
             std::thread::sleep(Duration::from_secs_f64(s));
             Ok(Value::Nothing)
         }),
-        "command-line arguments" => Ok(texts(interp.args.clone())),
+        "command-line arguments" => Ok(texts(host.args())),
         "end program with code _" => match int(&a[0]) {
             Ok(code) => {
-                let _ = interp.out.flush();
-                return Err(Interrupt::Exit(i32::try_from(code).unwrap_or(1)));
+                let _ = host.out().flush();
+                return Err(BuiltinError::Exit(i32::try_from(code).unwrap_or(1)));
             }
             Err(m) => Err(m),
         },
@@ -290,10 +331,11 @@ fn system(interp: &mut Interpreter, name: &str, a: &[Value]) -> Result<Option<Ou
 }
 
 /// `answer to prompt`: shows the prompt and reads one line (spec §5.4).
-fn answer(interp: &mut Interpreter, prompt: &Value) -> Out {
-    write!(interp.out, "{}", text_form(prompt)).and_then(|_| interp.out.flush()).map_err(|e| e.to_string())?;
+fn answer(host: &mut dyn Host, prompt: &Value) -> Out {
+    let out = host.out();
+    write!(out, "{}", text_form(prompt)).and_then(|_| out.flush()).map_err(|e| e.to_string())?;
     let mut line = String::new();
-    match interp.input.read_line(&mut line) {
+    match host.input().read_line(&mut line) {
         Ok(0) => Err("There is no more input.".into()),
         Ok(_) => Ok(Value::text(line.trim_end_matches(['\n', '\r']))),
         Err(e) => Err(format!("The input could not be read: {e}.")),

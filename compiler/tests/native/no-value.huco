@@ -1,0 +1,8 @@
+-- A phrase that ends without giving back a value fails at its call.
+to find sign of n (Integer), giving Text:
+    if n is more than 0:
+        return "plus"
+
+say sign of 5
+set zero to 0
+say sign of zero

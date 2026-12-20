@@ -1,0 +1,6 @@
+-- `depending on` with no matching case and no `otherwise` fails.
+set n to 7
+depending on n:
+    1: say "one"
+    2: say "two"
+say "not reached"

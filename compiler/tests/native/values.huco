@@ -1,0 +1,26 @@
+-- Text, lists, maps and records keep value semantics in native code.
+a Point has:
+    an x (Integer)
+    a y (Integer)
+
+set first to a list of 1, 2 and 3
+set second to first
+add 4 to second
+say first
+say second
+
+set p to a new Point with x 1 and y 2
+set q to p
+set x of q to 10
+say "{x of p} {x of q}"
+
+set ages to a map of "ann" to 30 and "bo" to 40
+set item "cy" of ages to 50
+for each name and age in ages:
+    say "{name} is {age}"
+
+set word to ""
+repeat 5 times:
+    set word to word followed by "ab"
+say word
+say length of word

@@ -216,14 +216,11 @@ fn run_native(args: &[String]) -> ExitCode {
         eprintln!("Tell me which file to run.\n\n{USAGE}");
         return ExitCode::from(2);
     };
-    if args.len() > 1 {
-        eprintln!("Native code can't take program arguments yet. Run without --native.");
-        return ExitCode::from(2);
-    }
     let Some((src, output)) = load(&file) else { return ExitCode::FAILURE };
     let (_, info) = check_program_typed(&output.program, &output.tables, &src);
     let name = file.display().to_string();
-    match huco::native::run(&output, &info, &src, &name, seed_from_env()) {
+    let run = huco::native::RunInfo { src: &src, file: &name, args: args[1..].to_vec(), seed: seed_from_env() };
+    match huco::native::run(&output, &info, run) {
         Ok(()) => ExitCode::SUCCESS,
         Err(NativeError::Unsupported(u)) => {
             let line = src[..u.span.start.min(src.len())].matches('\n').count() + 1;

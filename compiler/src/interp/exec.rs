@@ -162,14 +162,7 @@ impl<'p> Interpreter<'p> {
     /// `subtract`, `multiply` and `divide`: numbers only.
     fn update_number(&mut self, place: &'p Place, op: BinOp, amount: &'p Expr, span: Span) -> R<()> {
         let amount = self.eval(amount)?;
-        self.update(place, span, |slot| {
-            if slot.as_f64().is_none() {
-                return Err(format!("Only a number can be changed this way, but this is {}.", slot.describe()));
-            }
-            let result = if op == BinOp::Div { divide(slot, &amount)? } else { arithmetic(op, slot, &amount)? };
-            *slot = result;
-            Ok(())
-        })
+        self.update(place, span, |slot| update_number(slot, op, &amount))
     }
 
     fn exec_check(&mut self, e: &'p Expr) -> R<()> {
@@ -305,8 +298,18 @@ impl<'p> Interpreter<'p> {
     }
 }
 
+/// `subtract`, `multiply` and `divide` on a slot holding a number.
+pub(crate) fn update_number(slot: &mut Value, op: BinOp, amount: &Value) -> Result<(), String> {
+    if slot.as_f64().is_none() {
+        return Err(format!("Only a number can be changed this way, but this is {}.", slot.describe()));
+    }
+    let result = if op == BinOp::Div { divide(slot, amount)? } else { arithmetic(op, slot, amount)? };
+    *slot = result;
+    Ok(())
+}
+
 /// A value as shown in a message: text in quotes.
-fn show(v: &Value) -> String {
+pub(crate) fn show(v: &Value) -> String {
     match v {
         Value::Text(t) => super::value::quote(t),
         other => text_form(other),
@@ -314,7 +317,7 @@ fn show(v: &Value) -> String {
 }
 
 /// `add E to P`: appends to a list, inserts into a set, or adds to a number.
-fn add_into(slot: &mut Value, value: Value) -> Result<(), String> {
+pub(crate) fn add_into(slot: &mut Value, value: Value) -> Result<(), String> {
     match slot {
         Value::List(xs) => Rc::make_mut(xs).push(value),
         Value::Set(xs) => {
@@ -330,7 +333,7 @@ fn add_into(slot: &mut Value, value: Value) -> Result<(), String> {
 }
 
 /// `remove item N from L`, or a key from a map.
-fn remove_at(slot: &mut Value, index: &Value) -> Result<(), String> {
+pub(crate) fn remove_at(slot: &mut Value, index: &Value) -> Result<(), String> {
     match slot {
         Value::List(xs) => match index {
             Value::Int(i) if *i >= 1 && (*i as usize) <= xs.len() => {
@@ -345,7 +348,7 @@ fn remove_at(slot: &mut Value, index: &Value) -> Result<(), String> {
 }
 
 /// `remove E from …`: the first equal list element, a set member, or a map key.
-fn remove_value(slot: &mut Value, value: &Value) -> Result<(), String> {
+pub(crate) fn remove_value(slot: &mut Value, value: &Value) -> Result<(), String> {
     match slot {
         Value::List(xs) | Value::Set(xs) => {
             if let Some(p) = xs.iter().position(|x| x == value) {
