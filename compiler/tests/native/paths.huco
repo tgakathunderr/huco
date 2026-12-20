@@ -1,0 +1,40 @@
+-- Paths through lists, records and maps: read in one step natively, and changed
+-- by position, must behave as the interpreter does.
+a Pet has:
+    a name (Text)
+    an age (Integer)
+    a weight (Decimal)
+    a vaccinated (Boolean)
+
+an Owner has:
+    a label (Text)
+    a pets (list of Pet)
+
+set rex to a new Pet with name "Rex", age 3, weight 12.5 and vaccinated true
+set tom to a new Pet with name "Tom", age 7, weight 4 and vaccinated false
+set ann to a new Owner with label "Ann", pets (a list of rex and tom)
+set owners to a list of ann
+
+say name of item 2 of pets of item 1 of owners
+say age of item 1 of pets of ann plus 1
+say weight of item 2 of pets of ann times 2
+say vaccinated of item 1 of pets of item 1 of owners
+say item 2 of name of item 1 of pets of ann
+
+-- A record shared with another variable is copied when one of them changes.
+let before be item 1 of pets of ann
+add 2 to age of item 1 of pets of ann
+subtract 0.5 from weight of item 1 of pets of ann
+multiply weight of item 2 of pets of ann by 3
+set vaccinated of item 2 of pets of ann to true
+say "{age of before} {weight of before}"
+say "{age of item 1 of pets of ann} {weight of item 1 of pets of ann}"
+say "{weight of item 2 of pets of ann} {vaccinated of item 2 of pets of ann}"
+say rex
+
+set scores to a map of "a" to (a list of 1 and 2)
+set item 2 of item "a" of scores to 20
+say item 2 of item "a" of scores
+
+-- A missing item in the middle of a path stops the program at this line.
+say age of item 3 of pets of ann

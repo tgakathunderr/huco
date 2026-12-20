@@ -180,6 +180,11 @@ pub enum Rt {
     MakeSet,
     MakeMap,
     MakeRecord(u32),
+    /// A record built from machine values: its shape, and two bits per field for the
+    /// kind of each value (0 boxed, 1 Int, 2 Dec, 3 Bool).
+    MakeRecordRaw(u32, u64),
+    /// The value at the end of a path from a variable, as a machine value of this type.
+    PathAs(MTy),
     Item,
     ItemInt,
     /// An item at a whole-number position, given as a machine value of this type.

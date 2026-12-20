@@ -59,7 +59,7 @@ pub(crate) fn no_key_message(key: &Value) -> String {
 }
 
 /// Takes one step into a value for changing it. `create` adds a missing map key.
-fn step_mut<'v>(slot: &'v mut Value, step: StepRef, create: bool) -> Result<&'v mut Value, String> {
+pub(crate) fn step_mut<'v>(slot: &'v mut Value, step: StepRef, create: bool) -> Result<&'v mut Value, String> {
     match step {
         StepRef::Index(index) => match slot {
             Value::List(xs) => {

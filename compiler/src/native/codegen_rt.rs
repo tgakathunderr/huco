@@ -6,6 +6,7 @@ use cranelift_codegen::ir::{types, Type};
 
 use super::mir::{Cmp, FailKind, MTy, Rt, UpdateOp};
 use super::runtime as r;
+use super::runtime_paths as p;
 use super::runtime_values as v;
 
 pub(super) const I64: Type = types::I64;
@@ -140,6 +141,11 @@ fn values(rt: Rt) -> RtFn {
         Rt::MakeRecord(s) => {
             with_array(make("rt_make_record", vec![s.into()], spec(&[], Some(I64), false), v::rt_make_record as *const u8))
         }
+        Rt::MakeRecordRaw(s, kinds) => {
+            let consts = vec![s.into(), kinds as i64];
+            with_array(make("rt_make_record_raw", consts, spec(&[], Some(I64), false), v::rt_make_record_raw as *const u8))
+        }
+        Rt::PathAs(t) => with_array(path_as(t)),
         Rt::Item => make("rt_item", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item as *const u8),
         Rt::ItemInt => make("rt_item_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int as *const u8),
         Rt::ItemIntAs(t) => item_as(t),
@@ -148,7 +154,7 @@ fn values(rt: Rt) -> RtFn {
         Rt::RecordIs(id, opts) => {
             make("rt_record_is", vec![id.into(), i64::from(opts)], VAL_TO_BOOL, v::rt_record_is as *const u8)
         }
-        Rt::Update(op) => with_array(make("rt_update", vec![op as i64], spec(&[I64, I64], None, true), v::rt_update as *const u8)),
+        Rt::Update(op) => with_array(make("rt_update", vec![op as i64], spec(&[I64, I64], None, true), p::rt_update as *const u8)),
         Rt::UpdateAs(op, t) => with_array(update_as(op, t)),
         Rt::Builtin(id, mask) => {
             with_array(make("rt_builtin", vec![id.into(), mask.into()], spec(&[], Some(I64), true), v::rt_builtin as *const u8))
@@ -160,6 +166,15 @@ fn values(rt: Rt) -> RtFn {
         Rt::PairValue => make("rt_pair_value", vec![], TWO_TO_VAL, v::rt_pair_value as *const u8),
         // Handled by the other tables.
         _ => make("rt_newline", vec![], NONE, r::rt_newline as *const u8),
+    }
+}
+
+fn path_as(t: MTy) -> RtFn {
+    match t {
+        MTy::Int => make("rt_path_int", vec![], spec(&[I64], Some(I64), true), p::rt_path_int as *const u8),
+        MTy::Dec => make("rt_path_dec", vec![], spec(&[I64], Some(F64), true), p::rt_path_dec as *const u8),
+        MTy::Bool => make("rt_path_bool", vec![], spec(&[I64], Some(I8), true), p::rt_path_bool as *const u8),
+        MTy::Val => make("rt_path", vec![], spec(&[I64], Some(I64), true), p::rt_path as *const u8),
     }
 }
 
@@ -188,10 +203,10 @@ fn field_as(consts: Vec<i64>, t: MTy) -> RtFn {
 fn update_as(op: UpdateOp, t: MTy) -> RtFn {
     let consts = vec![op as i64];
     match t {
-        MTy::Int => make("rt_update_int", consts, spec(&[I64, I64], None, true), v::rt_update_int as *const u8),
-        MTy::Dec => make("rt_update_dec", consts, spec(&[I64, F64], None, true), v::rt_update_dec as *const u8),
-        MTy::Bool => make("rt_update_bool", consts, spec(&[I64, I8], None, true), v::rt_update_bool as *const u8),
-        MTy::Val => make("rt_update", consts, spec(&[I64, I64], None, true), v::rt_update as *const u8),
+        MTy::Int => make("rt_update_int", consts, spec(&[I64, I64], None, true), p::rt_update_int as *const u8),
+        MTy::Dec => make("rt_update_dec", consts, spec(&[I64, F64], None, true), p::rt_update_dec as *const u8),
+        MTy::Bool => make("rt_update_bool", consts, spec(&[I64, I8], None, true), p::rt_update_bool as *const u8),
+        MTy::Val => make("rt_update", consts, spec(&[I64, I64], None, true), p::rt_update as *const u8),
     }
 }
 
@@ -245,6 +260,11 @@ pub(super) fn all() -> Vec<RtFn> {
         Rt::MakeSet,
         Rt::MakeMap,
         Rt::MakeRecord(0),
+        Rt::MakeRecordRaw(0, 0),
+        Rt::PathAs(MTy::Int),
+        Rt::PathAs(MTy::Dec),
+        Rt::PathAs(MTy::Bool),
+        Rt::PathAs(MTy::Val),
         Rt::Item,
         Rt::ItemInt,
         Rt::ItemIntAs(MTy::Int),

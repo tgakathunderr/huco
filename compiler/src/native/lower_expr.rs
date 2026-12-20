@@ -3,6 +3,7 @@
 
 use super::lower::{mty, type_mty, unsupported, FnLower, L};
 use super::mir::{BinOp, CheckedOp, Cmp, MTy, Operand, Rt, Rvalue, Terminator, UnOp};
+use super::runtime_values::MAX_RAW_FIELDS;
 use crate::ast::{BinOp as AstOp, CmpOp, EmptyKind, Expr, ExprKind, Ident, TextSeg, Type};
 use crate::token::Span;
 
@@ -81,6 +82,16 @@ impl FnLower<'_, '_> {
                 (self.rt_array_value(rt, Vec::new(), Vec::new(), MTy::Val, span), MTy::Val)
             }
             ExprKind::New { ty, fields } => (self.construct(ty, fields, span)?, MTy::Val),
+            ExprKind::Item { .. } | ExprKind::Field { .. } | ExprKind::Possessive { .. }
+                if self.steps_from_variable(e).is_some_and(|n| n >= 2) =>
+            {
+                let Some(path) = self.expr_path(e)? else { return unsupported("an unknown variable", span) };
+                let t = match self.ety(e) {
+                    Some(t @ (MTy::Int | MTy::Dec | MTy::Bool)) => t,
+                    _ => MTy::Val,
+                };
+                (self.rt_array_value(Rt::PathAs(t), vec![Operand::Local(path.root)], path.steps, t, span), t)
+            }
             ExprKind::Item { index, of } => {
                 let c = self.expr_as(of, MTy::Val)?;
                 let (i, it) = self.value(index)?;
@@ -233,6 +244,7 @@ impl FnLower<'_, '_> {
             return unsupported(format!("the type `{name}`"), ty.span);
         };
         let mut items = Vec::with_capacity(defs.len());
+        let mut kinds = 0u64;
         for (field, field_ty, default) in &defs {
             let expr = match given.iter().find(|(f, _)| f.name == *field) {
                 Some((_, e)) => e,
@@ -245,10 +257,35 @@ impl FnLower<'_, '_> {
             let stored = type_mty(field_ty);
             let v = if stored == MTy::Dec { self.coerce(v, t, MTy::Dec) } else { v };
             let vt = if stored == MTy::Dec { MTy::Dec } else { t };
-            items.push(self.boxed(v, vt));
+            let kind = match vt {
+                MTy::Val => 0,
+                MTy::Int => 1,
+                MTy::Dec => 2,
+                MTy::Bool => 3,
+            };
+            kinds |= kind << (2 * items.len().min(63));
+            items.push((v, vt));
         }
         let Some(shape) = self.lw.shape(name) else { return unsupported(format!("the type `{name}`"), ty.span) };
-        Ok(self.rt_array_value(Rt::MakeRecord(shape), Vec::new(), items, MTy::Val, span))
+        if items.len() <= MAX_RAW_FIELDS {
+            let words = items.into_iter().map(|(v, _)| v).collect();
+            return Ok(self.rt_array_value(Rt::MakeRecordRaw(shape, kinds), Vec::new(), words, MTy::Val, span));
+        }
+        let boxed = items.into_iter().map(|(v, vt)| self.boxed(v, vt)).collect();
+        Ok(self.rt_array_value(Rt::MakeRecord(shape), Vec::new(), boxed, MTy::Val, span))
+    }
+
+    /// How many item and field steps lead from a variable to this expression (0 when
+    /// it does not start from a variable). Longer paths are read in one step, without
+    /// copying what is on the way; a single step has its own cheaper call.
+    fn steps_from_variable(&self, e: &Expr) -> Option<usize> {
+        match &e.kind {
+            ExprKind::Name(n) => self.lookup(n).filter(|(_, t)| *t == MTy::Val).map(|_| 0),
+            ExprKind::Item { of, .. } | ExprKind::Field { of, .. } | ExprKind::Possessive { of, .. } => {
+                self.steps_from_variable(of).map(|n| n + 1)
+            }
+            _ => None,
+        }
     }
 
     fn short_circuit(&mut self, op: AstOp, left: &Expr, right: &Expr) -> L<Operand> {

@@ -8,6 +8,10 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// A faster allocator than the system one: HUCO programs allocate many small values.
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 use huco::ast_print::Printer;
 use huco::diag::render;
 use huco::interp::{render_failure, Interpreter, Outcome, RunOptions};

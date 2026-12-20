@@ -10,6 +10,7 @@ mod lower_flow;
 mod lower_stmt;
 pub mod mir;
 mod runtime;
+mod runtime_paths;
 mod runtime_values;
 
 pub use lower::{lower_program, Unsupported};

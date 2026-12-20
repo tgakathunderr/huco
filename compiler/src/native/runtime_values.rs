@@ -9,14 +9,12 @@
 use std::rc::Rc;
 
 use super::runtime::{exit_program, fail, or_fail, tables, text, with};
-use crate::ast::{BinOp, CmpOp};
+use crate::ast::CmpOp;
+use crate::ast::Type;
 use crate::interp::builtins::{run_builtin, BuiltinError};
 use crate::interp::eval::{field_of, is_type, item_of};
-use crate::interp::exec::{add_into, remove_at, remove_value, update_number};
 use crate::interp::ops;
-use crate::interp::place::{modify_value, write_slot, StepRef};
 use crate::interp::value::{text_form, RecordValue, Value};
-use crate::ast::Type;
 
 pub(crate) fn new_val(v: Value) -> i64 {
     Box::into_raw(Box::new(v)) as i64
@@ -40,7 +38,7 @@ pub(crate) unsafe fn val_ref<'a>(p: i64) -> &'a Value {
 ///
 /// # Safety
 /// As `val_ref`, and `p` must not be 0.
-unsafe fn val_mut<'a>(p: i64) -> &'a mut Value {
+pub(super) unsafe fn val_mut<'a>(p: i64) -> &'a mut Value {
     // SAFETY: the caller guarantees `p` came from `new_val`, is live and unshared.
     unsafe { &mut *(p as *mut Value) }
 }
@@ -49,7 +47,7 @@ unsafe fn val_mut<'a>(p: i64) -> &'a mut Value {
 ///
 /// # Safety
 /// `ptr` must point to `len` live value pointers (or be null when `len` is 0).
-unsafe fn array<'a>(ptr: i64, len: i64) -> &'a [i64] {
+pub(super) unsafe fn array<'a>(ptr: i64, len: i64) -> &'a [i64] {
     if len <= 0 || ptr == 0 {
         return &[];
     }
@@ -59,7 +57,7 @@ unsafe fn array<'a>(ptr: i64, len: i64) -> &'a [i64] {
 
 /// Reads one argument. All functions below are called only by compiled code, which
 /// passes live values it owns (see `val_ref`), so these reads are sound.
-fn v<'a>(p: i64) -> &'a Value {
+pub(super) fn v<'a>(p: i64) -> &'a Value {
     // SAFETY: see the comment above.
     unsafe { val_ref(p) }
 }
@@ -69,7 +67,7 @@ fn values(ptr: i64, len: i64) -> Vec<Value> {
     unsafe { array(ptr, len) }.iter().map(|&p| v(p).clone()).collect()
 }
 
-fn flag(b: bool) -> u8 {
+pub(super) fn flag(b: bool) -> u8 {
     u8::from(b)
 }
 
@@ -161,6 +159,28 @@ pub(crate) extern "C" fn rt_make_map(ptr: i64, len: i64) -> i64 {
         }
     }
     new_val(Value::Map(Rc::new(map)))
+}
+
+/// The most fields `rt_make_record_raw` takes (two bits of `kinds` each).
+pub(crate) const MAX_RAW_FIELDS: usize = 32;
+
+/// A record from machine values; `kinds` says what each one is (see `Rt::MakeRecordRaw`).
+pub(crate) extern "C" fn rt_make_record_raw(shape: i64, kinds: i64, ptr: i64, len: i64) -> i64 {
+    let found = tables().zip(usize::try_from(shape).ok()).and_then(|(t, i)| t.shapes.get(i));
+    let Some(shape) = found else { return new_val(Value::Nothing) };
+    // SAFETY: see `array`; boxed values among them are live value pointers.
+    let words = unsafe { array(ptr, len) };
+    let values = words
+        .iter()
+        .enumerate()
+        .map(|(i, &w)| match (kinds >> (2 * i)) & 3 {
+            1 => Value::Int(w),
+            2 => Value::Dec(f64::from_bits(w as u64)),
+            3 => Value::Bool(w & 0xFF != 0),
+            _ => v(w).clone(),
+        })
+        .collect();
+    new_val(Value::Record(Rc::new(RecordValue { shape: Rc::clone(shape), values })))
 }
 
 pub(crate) extern "C" fn rt_make_record(shape: i64, ptr: i64, len: i64) -> i64 {
@@ -326,60 +346,6 @@ pub(crate) extern "C" fn rt_pair_value(p: i64, i: i64) -> i64 {
 }
 
 // ----- changing places -----
-
-/// The steps of a path, as pairs: (0, index value), (1, field) or (2, whole-number
-/// index). A field's payload is its name's text id plus (position + 1) << 32.
-fn steps<'a>(ptr: i64, len: i64) -> impl ExactSizeIterator<Item = StepRef<'static>> + 'a {
-    // SAFETY: see `array`; the steps are used only during the call that passed them.
-    let raw: &'a [i64] = unsafe { array(ptr, len) };
-    raw.chunks_exact(2).map(|pair| match pair[0] {
-        0 => StepRef::Index(v(pair[1]).clone()),
-        2 => StepRef::Index(Value::Int(pair[1])),
-        _ => {
-            let position = usize::try_from(pair[1] >> 32).ok().and_then(|p| p.checked_sub(1));
-            StepRef::Field(text(pair[1] & 0xFFFF_FFFF), position)
-        }
-    })
-}
-
-/// Changes the value in a variable (`root`) at the end of a path.
-fn update(op: i64, root: i64, arg: Value, ptr: i64, len: i64, site: i64) {
-    if root == 0 {
-        return;
-    }
-    // SAFETY: `root` is the live, unshared box of a variable, passed only for this call.
-    let root = unsafe { val_mut(root) };
-    let path = steps(ptr, len);
-    let result = match op {
-        0 => modify_value(root, path, true, |slot| {
-            write_slot(slot, arg);
-            Ok(())
-        }),
-        1 => modify_value(root, path, false, |slot| add_into(slot, arg)),
-        2 => modify_value(root, path, false, |slot| update_number(slot, BinOp::Sub, &arg)),
-        3 => modify_value(root, path, false, |slot| update_number(slot, BinOp::Mul, &arg)),
-        4 => modify_value(root, path, false, |slot| update_number(slot, BinOp::Div, &arg)),
-        5 => modify_value(root, path, false, |slot| remove_at(slot, &arg)),
-        _ => modify_value(root, path, false, |slot| remove_value(slot, &arg)),
-    };
-    or_fail(result, site);
-}
-
-pub(crate) extern "C" fn rt_update(op: i64, root: i64, arg: i64, ptr: i64, len: i64, site: i64) {
-    update(op, root, v(arg).clone(), ptr, len, site);
-}
-
-pub(crate) extern "C" fn rt_update_int(op: i64, root: i64, arg: i64, ptr: i64, len: i64, site: i64) {
-    update(op, root, Value::Int(arg), ptr, len, site);
-}
-
-pub(crate) extern "C" fn rt_update_dec(op: i64, root: i64, arg: f64, ptr: i64, len: i64, site: i64) {
-    update(op, root, Value::Dec(arg), ptr, len, site);
-}
-
-pub(crate) extern "C" fn rt_update_bool(op: i64, root: i64, arg: u8, ptr: i64, len: i64, site: i64) {
-    update(op, root, Value::Bool(arg != 0), ptr, len, site);
-}
 
 // ----- prelude phrases -----
 
