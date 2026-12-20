@@ -1,0 +1,4 @@
+set x to 9223372036854775000
+repeat 10 times:
+    add 100 to x
+say x

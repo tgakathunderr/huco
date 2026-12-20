@@ -1,0 +1,3 @@
+to find depth of n (Integer), giving Integer:
+    return 1 plus depth of (n plus 1)
+say depth of 0

@@ -1,0 +1,4 @@
+set ten to 10
+set b to 0
+say "before"
+say quotient of ten and b

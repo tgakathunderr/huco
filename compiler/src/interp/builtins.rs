@@ -22,7 +22,7 @@ pub(crate) fn seed(seed: Option<u64>) -> u64 {
 }
 
 /// xorshift64*: small and fast; fine for games and examples, not for cryptography.
-fn next_random(state: &mut u64) -> u64 {
+pub(crate) fn next_random(state: &mut u64) -> u64 {
     *state ^= *state >> 12;
     *state ^= *state << 25;
     *state ^= *state >> 27;

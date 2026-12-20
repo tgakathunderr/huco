@@ -1,0 +1,13 @@
+-- Benchmark: count primes below 300,000 by trial division (loops and remainders).
+to decide if n (Integer) is prime:
+    if n is less than 2: return false
+    set d to 2
+    while d times d is at most n:
+        if remainder of n and d is 0: return false
+        add 1 to d
+    return true
+
+set count to 0
+for each n from 1 to 300000:
+    if n is prime: add 1 to count
+say count

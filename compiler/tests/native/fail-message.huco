@@ -1,0 +1,3 @@
+set balance to 20
+if balance is less than 50:
+    fail "Not enough money: only {balance} left."

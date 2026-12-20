@@ -38,6 +38,28 @@ pub(crate) struct OptionInfo<'p> {
     fields: Option<&'p [(Ident, Type)]>,
 }
 
+/// What the checker learned, for code generation. Keys are expression spans
+/// (`start`, `end`); a phrase call statement uses the statement's span.
+#[derive(Debug, Default)]
+pub struct TypeInfo {
+    /// The settled type of every expression.
+    pub exprs: HashMap<(usize, usize), Ty>,
+    /// The phrase each call resolved to (spec §3.6 overloads).
+    pub calls: HashMap<(usize, usize), usize>,
+    /// The return type of each user phrase, written or inferred.
+    pub returns: HashMap<usize, Ty>,
+}
+
+impl TypeInfo {
+    pub fn expr(&self, span: Span) -> Option<&Ty> {
+        self.exprs.get(&(span.start, span.end))
+    }
+
+    pub fn call(&self, span: Span) -> Option<usize> {
+        self.calls.get(&(span.start, span.end)).copied()
+    }
+}
+
 enum ReturnState {
     InProgress,
     Done(Ty),
@@ -52,6 +74,7 @@ pub(crate) struct Checker<'p> {
     defs: HashMap<usize, &'p PhraseDef>,
     returns: HashMap<usize, ReturnState>,
     diags: Vec<Diagnostic>,
+    info: TypeInfo,
 }
 
 /// Parses a program and, if it parsed cleanly, type-checks it. All problems found
@@ -68,6 +91,11 @@ pub fn parse_and_check(src: &str) -> crate::parser::ParseOutput {
 
 /// Checks a parsed program. Returns the problems found, in source order.
 pub fn check_program(program: &Program, tables: &Tables, src: &str) -> Vec<Diagnostic> {
+    check_program_typed(program, tables, src).0
+}
+
+/// Checks a parsed program. Returns the problems found and the types learned.
+pub fn check_program_typed(program: &Program, tables: &Tables, src: &str) -> (Vec<Diagnostic>, TypeInfo) {
     let mut ck = Checker::new(program, tables, src);
     ck.check_type_definitions(program);
     let mut ids: Vec<usize> = ck.defs.keys().copied().collect();
@@ -91,10 +119,16 @@ pub fn check_program(program: &Program, tables: &Tables, src: &str) -> Vec<Diagn
             Body::new(&mut ck, Return::Program).check_block_top(&test.body);
         }
     }
+    let mut info = ck.info;
+    for (id, state) in ck.returns {
+        if let ReturnState::Done(t) = state {
+            info.returns.insert(id, t);
+        }
+    }
     let mut diags = ck.diags;
     diags.sort_by_key(|d| d.span.start);
     diags.dedup();
-    diags
+    (diags, info)
 }
 
 impl<'p> Checker<'p> {
@@ -108,6 +142,7 @@ impl<'p> Checker<'p> {
             defs: HashMap::new(),
             returns: HashMap::new(),
             diags: Vec::new(),
+            info: TypeInfo::default(),
         };
         for item in &program.items {
             ck.register(item);

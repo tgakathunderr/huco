@@ -1,0 +1,6 @@
+-- Benchmark: naive recursive Fibonacci (phrase calls and Integer arithmetic).
+to find fib of n (Integer), giving Integer:
+    if n is less than 2: return n
+    return fib of (n minus 1) plus fib of (n minus 2)
+
+say fib of 32

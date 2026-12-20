@@ -50,7 +50,10 @@ impl Body<'_, '_> {
             self.choose_overload(&call.phrases, &args, &types, span)
         };
         match chosen {
-            Some((id, map)) => self.return_type(id, map, span),
+            Some((id, map)) => {
+                self.ck.info.calls.insert((span.start, span.end), id);
+                self.return_type(id, map, span)
+            }
             None => Ty::Error,
         }
     }

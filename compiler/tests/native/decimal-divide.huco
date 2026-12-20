@@ -1,0 +1,26 @@
+set seven to 7
+say seven divided by 2
+say 1 divided by 3
+set d to 2.5
+multiply d by 4
+say d
+say square root of 2
+say power of 2 and 10
+say power of 1.5 and 2
+say round 2.5
+say floor of -1.5
+say ceiling of 1.2
+say smaller of 3 and 9
+say larger of 3.5 and 1.25
+say absolute value of -7
+say -(3)
+say 0.1 plus 0.2
+say 1e300 times 1e300
+for each x from 1.0 to 2.0 by 0.5:
+    write "{x} "
+say ""
+for each i from 10 to 1 by -3:
+    write "{i} "
+say ""
+say 3 is less than 4 and 5 is more than 2
+say random number from 1 to 100

@@ -49,4 +49,5 @@ Layers 1 and 2 are fully specified. Layer 3 is specified except for abilities (i
 - [x] 30 example programs, hand-checked for a single parse
 - [x] Machine check: the Phase 1 parser (`compiler/`) parses every example with no ambiguity (`huco check spec/examples`, plus `cargo test`)
 - [x] Type check: the Phase 2 type checker (`compiler/src/check/`) accepts every example, and `cargo test` covers each E02xx error
+- [~] Native code: Phase 3 (`compiler/src/native/`, Cranelift JIT) runs numbers, Booleans, control flow and phrases as machine code (`huco run --native`); 11 examples match their checked output. Text, collections, records, choices and `try` come next
 - [ ] Review of open questions (each document ends with its own)

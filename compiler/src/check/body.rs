@@ -46,11 +46,13 @@ pub(crate) struct Body<'c, 'p> {
     pub loops: usize,
     /// Empty collections written without a type, checked at the end (E0210).
     empties: Vec<(Ty, Span, &'static str)>,
+    /// Every expression's type, settled at the end and handed to the checker.
+    seen: Vec<(Span, Ty)>,
 }
 
 impl<'c, 'p> Body<'c, 'p> {
     pub fn new(ck: &'c mut Checker<'p>, ret: Return) -> Self {
-        Body { ck, subst: Subst::default(), scopes: vec![Vec::new()], params: HashMap::new(), ret, loops: 0, empties: Vec::new() }
+        Body { ck, subst: Subst::default(), scopes: vec![Vec::new()], params: HashMap::new(), ret, loops: 0, empties: Vec::new(), seen: Vec::new() }
     }
 
     pub fn check_main(mut self, stmts: &[&Stmt]) {
@@ -96,12 +98,16 @@ impl<'c, 'p> Body<'c, 'p> {
             let found = self.check_expr(default);
             self.expect(&t, &found, default);
         }
-        self.subst.default_numbers();
+        self.finish();
     }
 
     /// Settles what is left and reports empty collections nothing settled.
     fn finish(&mut self) {
         self.subst.default_numbers();
+        for (span, ty) in std::mem::take(&mut self.seen) {
+            let ty = self.subst.zonk(&ty);
+            self.ck.info.exprs.insert((span.start, span.end), ty);
+        }
         for (ty, span, kind) in std::mem::take(&mut self.empties) {
             if self.subst.has_unknowns(&ty) {
                 self.ck.diags.push(
@@ -110,6 +116,10 @@ impl<'c, 'p> Body<'c, 'p> {
                 );
             }
         }
+    }
+
+    pub fn note_type(&mut self, span: Span, ty: Ty) {
+        self.seen.push((span, ty));
     }
 
     pub fn note_empty(&mut self, ty: Ty, span: Span, kind: &'static str) {

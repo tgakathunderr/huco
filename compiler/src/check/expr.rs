@@ -34,7 +34,14 @@ pub(crate) fn narrowings(cond: &Expr) -> Narrowing {
 }
 
 impl Body<'_, '_> {
+    /// The type of an expression. It is also kept for code generation.
     pub fn check_expr(&mut self, e: &Expr) -> Ty {
+        let t = self.infer_expr(e);
+        self.note_type(e.span, t.clone());
+        t
+    }
+
+    fn infer_expr(&mut self, e: &Expr) -> Ty {
         match &e.kind {
             ExprKind::Integer(_) => self.subst.flexible(),
             ExprKind::Decimal(_) => Ty::Dec,

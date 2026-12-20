@@ -1,0 +1,17 @@
+-- Benchmark: points of a 600x600 grid inside the Mandelbrot set (Decimal arithmetic).
+set size to 600
+set inside to 0
+for each py from 0 to size minus 1:
+    for each px from 0 to size minus 1:
+        set cr to (px times 3.0) divided by size minus 2.0
+        set ci to (py times 2.0) divided by size minus 1.0
+        set zr to 0.0
+        set zi to 0.0
+        set steps to 0
+        while steps is less than 100 and zr times zr plus zi times zi is at most 4.0:
+            set next to zr times zr minus zi times zi plus cr
+            set zi to 2.0 times zr times zi plus ci
+            set zr to next
+            add 1 to steps
+        if steps is 100: add 1 to inside
+say inside

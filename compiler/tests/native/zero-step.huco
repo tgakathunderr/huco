@@ -1,0 +1,3 @@
+set s to 0
+for each i from 1 to 5 by s:
+    say i

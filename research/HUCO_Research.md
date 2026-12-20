@@ -193,7 +193,7 @@ set total to sum of readings on the graphics card
 | **6. Tooling** | LSP, formatter, package manager, standard library (files, HTTP, JSON) | Someone can build a small web service in HUCO |
 | **7. Self-host / ecosystem** | Compiler partly in HUCO, C interop, concurrency, optional CUDA (PTX) backend | — |
 
-Status: Phases 0, 1 and 2 are done (spec, interpreter, type checker). GPU support comes after the native backends because it reuses their MIR.
+Status: Phases 0, 1 and 2 are done (spec, interpreter, type checker). Phase 3 has started: MIR and a Cranelift JIT run the scalar subset (numbers, Booleans, control flow, phrases) 120–195x faster than the interpreter on `benchmarks/`; text, collections and reference counting are next. GPU support comes after the native backends because it reuses their MIR.
 
 Phase 1 is deliberately an interpreter. It is the cheapest way to find out whether the *syntax* works before spending effort on code generation.
 

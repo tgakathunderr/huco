@@ -4,7 +4,7 @@
 //! static type checker (Phase 2) doesn't exist yet. Programs that the type checker will
 //! accept behave as the spec says; some programs it will reject still run here.
 
-mod builtins;
+pub(crate) mod builtins;
 mod call;
 mod env;
 mod eval;
@@ -23,7 +23,7 @@ use env::Env;
 use value::Value;
 
 /// How deep phrase calls may nest before the program is stopped.
-const MAX_CALL_DEPTH: usize = 10_000;
+pub(crate) const MAX_CALL_DEPTH: usize = 10_000;
 
 /// Why evaluation stopped early.
 #[derive(Debug)]

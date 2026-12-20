@@ -10,3 +10,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "huco"
 path = "src/main.rs"
+
+[dependencies]
+cranelift-codegen = "0.135.12"
+cranelift-frontend = "0.135.12"
+cranelift-jit = "0.135.12"
+cranelift-module = "0.135.12"
+cranelift-native = "0.135.12"

@@ -1,6 +1,6 @@
 //! The `huco` command.
 //!
-//!   huco run <file> [arguments...]             run a program
+//!   huco run [--native] <file> [arguments...]  run a program
 //!   huco test <file>                           run a file's `test` blocks
 //!   huco check [--terse] <file or folder>...   report problems in HUCO files
 //!   huco parse [--terse] <file>                show the syntax tree of a file
@@ -11,7 +11,8 @@ use std::process::ExitCode;
 use huco::ast_print::Printer;
 use huco::diag::render;
 use huco::interp::{render_failure, Interpreter, Outcome, RunOptions};
-use huco::check::parse_and_check;
+use huco::check::{check_program_typed, parse_and_check};
+use huco::native::NativeError;
 use huco::parser::{parse_source, ParseOutput};
 
 /// The interpreter recurses for nested phrase calls, so it gets a large stack.
@@ -21,12 +22,14 @@ const USAGE: &str = "\
 HUCO (Human-Code) front end
 
 Usage:
-  huco run <file> [arguments...]             Run a program
+  huco run [--native] <file> [arguments...]  Run a program
   huco test <file>                           Run the file's `test` blocks
   huco check [--terse] <file or folder>...   Check HUCO files for problems
   huco parse [--terse] <file>                Show how a file is understood
   huco --version
 
+--native compiles the program to machine code first (much faster; not every
+         feature is supported yet).
 --terse prints one line per problem: file:line:col: error[CODE]: message
 Set HUCO_SEED to a number to make `random number from … to …` repeatable.";
 
@@ -185,6 +188,9 @@ fn seed_from_env() -> Option<u64> {
 }
 
 fn run(args: &[String]) -> ExitCode {
+    if args.first().is_some_and(|a| a == "--native") {
+        return run_native(&args[1..]);
+    }
     let Some(file) = args.first().map(PathBuf::from) else {
         eprintln!("Tell me which file to run.\n\n{USAGE}");
         return ExitCode::from(2);
@@ -199,6 +205,34 @@ fn run(args: &[String]) -> ExitCode {
         Outcome::Exit(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
         Outcome::Failed(f) => {
             eprintln!("{}", render_failure(&f, &file.display().to_string(), &src));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `huco run --native`: compiles to machine code with Cranelift and runs it.
+fn run_native(args: &[String]) -> ExitCode {
+    let Some(file) = args.first().map(PathBuf::from) else {
+        eprintln!("Tell me which file to run.\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    if args.len() > 1 {
+        eprintln!("Native code can't take program arguments yet. Run without --native.");
+        return ExitCode::from(2);
+    }
+    let Some((src, output)) = load(&file) else { return ExitCode::FAILURE };
+    let (_, info) = check_program_typed(&output.program, &output.tables, &src);
+    let name = file.display().to_string();
+    match huco::native::run(&output, &info, &src, &name, seed_from_env()) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(NativeError::Unsupported(u)) => {
+            let line = src[..u.span.start.min(src.len())].matches('\n').count() + 1;
+            eprintln!("Native code can't compile this yet: {} (line {line} of {name}).", u.what);
+            eprintln!("Run without --native to use the interpreter.");
+            ExitCode::from(3)
+        }
+        Err(NativeError::Codegen(msg)) => {
+            eprintln!("Native code generation failed. This is a bug in HUCO, not in your program.\n{msg}");
             ExitCode::FAILURE
         }
     }
