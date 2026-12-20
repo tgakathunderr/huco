@@ -4,8 +4,9 @@
 //! ownership rule: every `Val` local owns the box it holds (or holds 0).
 //! - Assigning a copy of another local clones its box; the old box is dropped.
 //! - Runtime functions borrow their arguments and return new boxes.
-//! - A phrase's `Val` inputs are clones it owns; `changing` inputs are passed by
-//!   reference and written back when the phrase ends (even when it failed).
+//! - A phrase borrows its `Val` inputs; one that the phrase changes is copied on
+//!   entry. `changing` inputs are passed by reference and written back when the
+//!   phrase ends (even when it failed).
 //! - Every phrase leaves through one exit block, which drops its boxes.
 //!
 //! A failure inside a `try` sets the runtime's `FAILING` flag. When the program
@@ -13,7 +14,7 @@
 //! goes to the handler (or leaves the phrase, so its caller can do the same).
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicI64, AtomicU8};
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
@@ -27,7 +28,8 @@ use cranelift_module::{default_libcall_names, FuncId as ClFuncId, Linkage, Modul
 
 use super::codegen_rt::{all, ownership, rt_fn, RtFn, F64, I64, I8};
 use super::mir::{Arg, BinOp, Block, CheckedOp, Cmp, FailKind, Function, Inst, MTy, Module, Operand, Rt, Rvalue, Terminator, UnOp};
-use super::runtime::FAILING;
+use super::runtime::{CALL_DEPTH, CALL_SITES, FAILING};
+use crate::interp::MAX_CALL_DEPTH;
 
 fn cl_type(t: MTy) -> Type {
     match t {
@@ -129,6 +131,8 @@ struct FnGen<'a, 'b> {
     refs: HashMap<ClFuncId, FuncRef>,
     /// For each `changing` input: its local and where the caller keeps it.
     by_ref: Vec<(usize, Value)>,
+    /// Boxed inputs the phrase only borrows (never changes), so never drops.
+    borrowed: Vec<usize>,
     exit: ClBlock,
     propagate: ClBlock,
     /// Where a failure in the current block goes.
@@ -157,6 +161,7 @@ impl<'a, 'b> FnGen<'a, 'b> {
             blocks: Vec::new(),
             refs: HashMap::new(),
             by_ref: Vec::new(),
+            borrowed: Vec::new(),
             exit,
             propagate,
             unwind: propagate,
@@ -184,12 +189,18 @@ impl<'a, 'b> FnGen<'a, 'b> {
             self.vars.push(var);
         }
         let params: Vec<Value> = self.b.block_params(entry).to_vec();
+        let written = written_locals(self.func);
         for (i, (p, v)) in self.func.params.iter().zip(params).enumerate() {
             let local = p.0 as usize;
             let value = if self.func.changing.get(i).copied().unwrap_or(false) {
                 self.by_ref.push((local, v));
                 self.b.ins().load(cl_type(self.func.locals[local]), MemFlagsData::trusted(), v, 0)
+            } else if self.func.locals[local] != MTy::Val {
+                v
+            } else if written[local] {
+                self.clone_val(v)
             } else {
+                self.borrowed.push(local);
                 v
             };
             self.b.def_var(self.vars[local], value);
@@ -217,7 +228,7 @@ impl<'a, 'b> FnGen<'a, 'b> {
             self.b.def_var(self.vars[local], zero);
         }
         for (i, &t) in self.func.locals.iter().enumerate() {
-            if t == MTy::Val {
+            if t == MTy::Val && !self.borrowed.contains(&i) {
                 let v = self.b.use_var(self.vars[i]);
                 self.drop_val(v);
             }
@@ -230,6 +241,11 @@ impl<'a, 'b> FnGen<'a, 'b> {
             MTy::Dec => self.b.ins().f64const(0.0),
             _ => self.b.ins().iconst(cl_type(t), 0),
         }
+    }
+
+    /// Whether the phrase owns the box in a local (it is not borrowed or a `changing` input).
+    fn owns(&self, l: usize) -> bool {
+        !self.borrowed.contains(&l) && !self.by_ref.iter().any(|(r, _)| *r == l)
     }
 
     fn is_val(&self, o: Operand) -> bool {
@@ -349,11 +365,19 @@ impl<'a, 'b> FnGen<'a, 'b> {
         }
     }
 
-    /// Returns through the exit block; a returned box is a copy the caller owns.
+    /// Returns through the exit block; the caller owns a returned box. A box the
+    /// phrase owns is handed over; one it only borrows is copied.
     fn return_(&mut self, v: Option<Operand>) {
         let mut vals = Vec::new();
         if let Some(t) = self.func.ret {
             let value = match v {
+                Some(Operand::Local(l)) if self.is_val(Operand::Local(l)) && self.owns(l.0 as usize) => {
+                    let var = self.vars[l.0 as usize];
+                    let x = self.b.use_var(var);
+                    let zero = self.b.ins().iconst(I64, 0);
+                    self.b.def_var(var, zero);
+                    x
+                }
                 Some(o) if self.is_val(o) => {
                     let x = self.operand(o);
                     self.clone_val(x)
@@ -415,11 +439,18 @@ impl<'a, 'b> FnGen<'a, 'b> {
     fn call(&mut self, id: usize, args: &[Arg]) -> Option<Value> {
         let mut vals = Vec::with_capacity(args.len());
         let mut slots = Vec::new();
+        // A phrase borrows its boxed inputs. When a `changing` input could change the
+        // same box during the call, it borrows a copy instead, released after.
+        let any_by_ref = args.iter().any(|a| matches!(a, Arg::ByRef(_)));
+        let mut copies = Vec::new();
         for arg in args {
             match *arg {
                 Arg::Value(o) => {
                     let v = self.operand(o);
-                    let v = if self.is_val(o) { self.clone_val(v) } else { v };
+                    let v = if any_by_ref && self.is_val(o) { self.clone_val(v) } else { v };
+                    if any_by_ref && self.is_val(o) {
+                        copies.push(v);
+                    }
                     vals.push(v);
                 }
                 Arg::ByRef(l) => {
@@ -439,11 +470,25 @@ impl<'a, 'b> FnGen<'a, 'b> {
             let v = self.b.ins().stack_load(I64, t, slot, 0);
             self.b.def_var(self.vars[l], v);
         }
+        for copy in copies {
+            self.drop_val(copy);
+        }
         result
     }
 
     /// Calls a runtime function; afterwards, a failure it reported goes to its target.
     fn runtime(&mut self, r: Rt, args: &[Operand], items: &[Operand], site: u32) -> Option<Value> {
+        match r {
+            Rt::EnterCall => {
+                self.enter_call(site);
+                return None;
+            }
+            Rt::LeaveCall => {
+                self.leave_call();
+                return None;
+            }
+            _ => {}
+        }
         let vals: Vec<Value> = args.iter().map(|o| self.operand(*o)).collect();
         let (result, can_fail) = self.call_rt(r, vals, items, site);
         if can_fail && self.catches {
@@ -465,6 +510,37 @@ impl<'a, 'b> FnGen<'a, 'b> {
             vals.push(self.b.ins().iconst(I64, i64::from(site)));
         }
         (self.call_named(f.name, &vals), f.site)
+    }
+
+    /// Counts a phrase call and records its site, failing if calls go too deep.
+    fn enter_call(&mut self, site: u32) {
+        let depth_addr = self.b.ins().iconst(I64, std::ptr::from_ref::<AtomicI64>(&CALL_DEPTH) as i64);
+        let depth = self.b.ins().load(I64, MemFlagsData::trusted(), depth_addr, 0);
+        let too_deep = self.b.ins().icmp_imm_s(IntCC::SignedGreaterThanOrEqual, depth, MAX_CALL_DEPTH as i64);
+        let (deep, ok) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().brif(too_deep, deep, &[], ok, &[]);
+        self.b.switch_to_block(deep);
+        self.call_rt(Rt::EnterCall, Vec::new(), &[], site);
+        if self.catches {
+            self.b.ins().jump(self.unwind, &[]);
+        } else {
+            self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+        }
+        self.b.switch_to_block(ok);
+        let sites = self.b.ins().iconst(I64, CALL_SITES.as_ptr() as i64);
+        let offset = self.b.ins().ishl_imm_s(depth, 3);
+        let slot = self.b.ins().iadd(sites, offset);
+        let site = self.b.ins().iconst(I64, i64::from(site));
+        self.b.ins().store(MemFlagsData::trusted(), site, slot, 0);
+        let deeper = self.b.ins().iadd_imm_s(depth, 1);
+        self.b.ins().store(MemFlagsData::trusted(), deeper, depth_addr, 0);
+    }
+
+    fn leave_call(&mut self) {
+        let depth_addr = self.b.ins().iconst(I64, std::ptr::from_ref::<AtomicI64>(&CALL_DEPTH) as i64);
+        let depth = self.b.ins().load(I64, MemFlagsData::trusted(), depth_addr, 0);
+        let shallower = self.b.ins().iadd_imm_s(depth, -1);
+        self.b.ins().store(MemFlagsData::trusted(), shallower, depth_addr, 0);
     }
 
     /// Puts values in a stack array for the runtime: (pointer, length).
@@ -548,6 +624,41 @@ impl<'a, 'b> FnGen<'a, 'b> {
         self.fail_if(overflow, FailKind::TooBig, site);
         if op == CheckedOp::Quotient { self.b.ins().sdiv(x, y) } else { self.b.ins().srem(x, y) }
     }
+}
+
+/// Which locals a function changes: assigned, released, passed as a `changing`
+/// input, changed in place by a prelude phrase, or the root of a changed place.
+fn written_locals(func: &Function) -> Vec<bool> {
+    let mut written = vec![false; func.locals.len()];
+    let mut mark = |o: &Operand| {
+        if let Operand::Local(l) = o {
+            written[l.0 as usize] = true;
+        }
+    };
+    let rvalue = |rv: &Rvalue, mark: &mut dyn FnMut(&Operand)| match rv {
+        Rvalue::Call(_, args) => args.iter().for_each(|a| {
+            if let Arg::ByRef(l) = a {
+                mark(&Operand::Local(*l));
+            }
+        }),
+        Rvalue::RuntimeArray(Rt::Builtin(_, mask), _, items, _) => {
+            items.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).for_each(|(_, o)| mark(o));
+        }
+        Rvalue::RuntimeArray(Rt::Update(_) | Rt::UpdateAs(..), args, _, _) => args.iter().take(1).for_each(&mut *mark),
+        _ => {}
+    };
+    for inst in func.blocks.iter().flat_map(|b| &b.insts) {
+        match inst {
+            Inst::Assign(l, rv) => {
+                mark(&Operand::Local(*l));
+                rvalue(rv, &mut mark);
+            }
+            Inst::Drop(l) => mark(&Operand::Local(*l)),
+            Inst::Do(rv) => rvalue(rv, &mut mark),
+            Inst::UnwindIfFailing => {}
+        }
+    }
+    written
 }
 
 fn int_cc(c: Cmp) -> IntCC {

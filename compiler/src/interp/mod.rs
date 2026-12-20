@@ -14,6 +14,7 @@ pub(crate) mod place;
 pub mod value;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::io::{BufRead, Write};
 
 use crate::ast::{ChoiceOption, Ident, Item, PhraseDef, Program, RecordDef, Type};
@@ -88,6 +89,8 @@ pub struct Interpreter<'p> {
     pub(crate) phrases: HashMap<usize, &'p PhraseDef>,
     pub(crate) records: HashMap<&'p str, &'p RecordDef>,
     pub(crate) options: HashMap<&'p str, OptionInfo<'p>>,
+    /// One shared shape per record type and choice option, made on first use.
+    pub(crate) shapes: HashMap<String, Rc<value::RecordShape>>,
     pub(crate) env: Env,
     pub(crate) out: &'p mut dyn Write,
     pub(crate) input: &'p mut dyn BufRead,
@@ -111,6 +114,7 @@ impl<'p> Interpreter<'p> {
             phrases: HashMap::new(),
             records: HashMap::new(),
             options: HashMap::new(),
+            shapes: HashMap::new(),
             env: Env::default(),
             out,
             input,

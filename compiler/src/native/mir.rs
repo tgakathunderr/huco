@@ -182,11 +182,18 @@ pub enum Rt {
     MakeRecord(u32),
     Item,
     ItemInt,
-    Field(u32),
+    /// An item at a whole-number position, given as a machine value of this type.
+    ItemIntAs(MTy),
+    /// A field: its name's text id, and its position when the record type is known.
+    Field(u32, Option<u32>),
+    /// A field given as a machine value of this type (Int, Dec or Bool).
+    FieldAs(u32, Option<u32>, MTy),
     /// Is this a record or option with the given name (text id)? `true`: options only.
     RecordIs(u32, bool),
     /// Changes the value in a variable along a path of steps.
     Update(UpdateOp),
+    /// As `Update`, with an amount that is a machine value of this type.
+    UpdateAs(UpdateOp, MTy),
     /// A prelude phrase (text id of its call pattern, mask of `changing` inputs).
     Builtin(u32, u32),
     /// What `for each` goes through: a list of items, keys or characters.

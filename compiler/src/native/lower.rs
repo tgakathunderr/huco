@@ -120,6 +120,9 @@ fn lower_phrase(lw: &mut Lowerer, id: usize, def: &PhraseDef) -> L<Function> {
         let PatPart::Slot { name, ty, changing } = part else { continue };
         let t = f.lw.info.var(name.span).map_or_else(|| type_mty(ty), mty);
         let local = f.new_local(t);
+        if let Some(ty) = f.lw.info.var(name.span) {
+            f.var_types.insert(local, ty.clone());
+        }
         f.func.params.push(local);
         f.func.changing.push(*changing);
         f.define(&name.name, local, t);
@@ -240,6 +243,8 @@ pub(crate) struct FnLower<'a, 'p> {
     pub tries: usize,
     /// Temporaries made by the statement being lowered, released at its end.
     temps: Vec<Local>,
+    /// The checked type of each variable, where the checker settled it.
+    pub var_types: HashMap<Local, Ty>,
 }
 
 impl<'a, 'p> FnLower<'a, 'p> {
@@ -255,6 +260,7 @@ impl<'a, 'p> FnLower<'a, 'p> {
             handlers: Vec::new(),
             tries: 0,
             temps: Vec::new(),
+            var_types: HashMap::new(),
         };
         f.cur = f.new_block();
         f
@@ -376,8 +382,12 @@ impl<'a, 'p> FnLower<'a, 'p> {
 
     /// A new variable made by a name, stored as the checker settled its type.
     pub fn new_var(&mut self, id: &Ident, fallback: MTy) -> (Local, MTy) {
-        let t = self.lw.info.var(id.span).map_or(fallback, mty);
+        let checked = self.lw.info.var(id.span);
+        let t = checked.map_or(fallback, mty);
         let local = self.new_local(t);
+        if let Some(ty) = checked {
+            self.var_types.insert(local, ty.clone());
+        }
         self.define(&id.name, local, t);
         (local, t)
     }
@@ -425,6 +435,37 @@ impl<'a, 'p> FnLower<'a, 'p> {
         for _ in down_to..self.tries {
             self.rt_do(Rt::TryEnd, Vec::new(), Span::default());
         }
+    }
+
+    /// A field's position in a value of a known record type.
+    pub fn field_position(&self, record: Option<&Ty>, field: &str) -> Option<u32> {
+        let Some(Ty::Named(name, _)) = record else { return None };
+        let def = self.lw.records.get(name.as_str())?;
+        def.fields.iter().position(|f| f.name.name == field).and_then(|p| u32::try_from(p).ok())
+    }
+
+    /// The type of a field of a known record type, as far as it is plain to see.
+    pub fn field_type(&self, record: Option<&Ty>, field: &str) -> Option<Ty> {
+        let Some(Ty::Named(name, _)) = record else { return None };
+        let def = self.lw.records.get(name.as_str())?;
+        def.fields.iter().find(|f| f.name.name == field).and_then(|f| self.plain_type(&f.ty))
+    }
+
+    /// A written type as a checked type, when it has no type variables.
+    pub fn plain_type(&self, t: &Type) -> Option<Ty> {
+        Some(match t {
+            Type::Named { name, args } if args.is_empty() => match name.as_str() {
+                "Integer" => Ty::Int,
+                "Decimal" => Ty::Dec,
+                "Boolean" => Ty::Bool,
+                "Text" => Ty::Text,
+                n if self.lw.records.contains_key(n) => Ty::Named(n.to_string(), Vec::new()),
+                _ => return None,
+            },
+            Type::List(x) => Ty::List(Box::new(self.plain_type(x)?)),
+            Type::Map(k, v) => Ty::Map(Box::new(self.plain_type(k)?), Box::new(self.plain_type(v)?)),
+            _ => return None,
+        })
     }
 
     /// The source text of a piece of the program.

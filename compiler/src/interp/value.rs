@@ -23,22 +23,48 @@ pub enum Value {
     Record(Rc<RecordValue>),
 }
 
-#[derive(Clone, Debug)]
-pub struct RecordValue {
+/// What every value of one record type (or choice option) shares: its names.
+#[derive(Debug, PartialEq)]
+pub struct RecordShape {
     /// The record type's name, or the option's name.
     pub ty: String,
     /// For a choice option: the choice type it belongs to.
     pub choice: Option<String>,
-    pub fields: Vec<(String, Value)>,
+    /// The field names, in definition order.
+    pub fields: Vec<String>,
+}
+
+/// A record or choice option: a shared shape and one value per field, in order.
+#[derive(Clone, Debug)]
+pub struct RecordValue {
+    pub shape: Rc<RecordShape>,
+    pub values: Vec<Value>,
 }
 
 impl RecordValue {
+    pub fn ty(&self) -> &str {
+        &self.shape.ty
+    }
+
+    pub fn choice(&self) -> Option<&str> {
+        self.shape.choice.as_deref()
+    }
+
+    pub fn position(&self, name: &str) -> Option<usize> {
+        self.shape.fields.iter().position(|n| n == name)
+    }
+
     pub fn field(&self, name: &str) -> Option<&Value> {
-        self.fields.iter().find(|(n, _)| n == name).map(|(_, v)| v)
+        self.position(name).and_then(|i| self.values.get(i))
     }
 
     pub fn field_mut(&mut self, name: &str) -> Option<&mut Value> {
-        self.fields.iter_mut().find(|(n, _)| n == name).map(|(_, v)| v)
+        self.position(name).and_then(|i| self.values.get_mut(i))
+    }
+
+    /// Each field's name and value, in definition order.
+    pub fn fields(&self) -> impl Iterator<Item = (&str, &Value)> {
+        self.shape.fields.iter().map(String::as_str).zip(&self.values)
     }
 }
 
@@ -62,9 +88,9 @@ impl Value {
             Value::List(_) => "a list".into(),
             Value::Set(_) => "a set".into(),
             Value::Map(_) => "a map".into(),
-            Value::Record(r) => match &r.choice {
-                Some(choice) => format!("a {choice} (`{}`)", r.ty),
-                None => format!("a {}", r.ty),
+            Value::Record(r) => match r.choice() {
+                Some(choice) => format!("a {choice} (`{}`)", r.ty()),
+                None => format!("a {}", r.ty()),
             },
         }
     }
@@ -93,7 +119,7 @@ impl PartialEq for Value {
             (Map(a), Map(b)) => {
                 a.len() == b.len() && a.iter().all(|(k, v)| b.iter().any(|(k2, v2)| k == k2 && v == v2))
             }
-            (Record(a), Record(b)) => a.ty == b.ty && a.choice == b.choice && a.fields == b.fields,
+            (Record(a), Record(b)) => (Rc::ptr_eq(&a.shape, &b.shape) || a.shape == b.shape) && a.values == b.values,
             _ => false,
         }
     }
@@ -159,7 +185,7 @@ fn nested_form(v: &Value) -> String {
     let inner = |v: &Value| match v {
         Value::List(xs) | Value::Set(xs) if !xs.is_empty() => format!("({})", nested_form(v)),
         Value::Map(m) if !m.is_empty() => format!("({})", nested_form(v)),
-        Value::Record(r) if !r.fields.is_empty() => format!("({})", nested_form(v)),
+        Value::Record(r) if !r.values.is_empty() => format!("({})", nested_form(v)),
         _ => nested_form(v),
     };
     match v {
@@ -184,11 +210,11 @@ fn nested_form(v: &Value) -> String {
             format!("map of {}", join_english(&items))
         }
         Value::Record(r) => {
-            if r.fields.is_empty() {
-                return r.ty.clone();
+            if r.values.is_empty() {
+                return r.ty().to_string();
             }
-            let items: Vec<String> = r.fields.iter().map(|(n, v)| format!("{n} {}", inner(v))).collect();
-            format!("{} with {}", r.ty, join_english(&items))
+            let items: Vec<String> = r.fields().map(|(n, v)| format!("{n} {}", inner(v))).collect();
+            format!("{} with {}", r.ty(), join_english(&items))
         }
     }
 }

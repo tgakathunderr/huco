@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::ops;
 use super::place::{coerce, no_item_message, no_key_message};
-use super::value::{text_form, RecordValue, Value};
+use super::value::{text_form, RecordShape, RecordValue, Value};
 use super::{at, failure, Interpreter, Interrupt, R};
 use crate::ast::{BinOp, EmptyKind, Expr, ExprKind, Ident, TextSeg, Type};
 use crate::token::Span;
@@ -36,7 +36,7 @@ pub(crate) fn item_of(container: &Value, index: &Value) -> Result<Value, String>
 /// `name of X` and `X's name`.
 pub(crate) fn field_of(value: &Value, name: &str) -> Result<Value, String> {
     match value {
-        Value::Record(r) => r.field(name).cloned().ok_or_else(|| format!("{} has no field `{name}`.", r.ty)),
+        Value::Record(r) => r.field(name).cloned().ok_or_else(|| format!("{} has no field `{name}`.", r.ty())),
         other => Err(format!("`{name} of …` needs a record, but this is {}.", other.describe())),
     }
 }
@@ -49,7 +49,7 @@ pub(crate) fn is_type(value: &Value, ty: &Type) -> bool {
         (Type::Named { name, .. }, _) => match (name.as_str(), value) {
             ("Integer", Value::Int(_)) | ("Decimal", Value::Dec(_)) | ("Text", Value::Text(_)) => true,
             ("Boolean", Value::Bool(_)) | ("Nothing", Value::Nothing) => true,
-            (_, Value::Record(r)) => r.ty == *name || r.choice.as_deref() == Some(name),
+            (_, Value::Record(r)) => r.ty() == *name || r.choice() == Some(name),
             _ => false,
         },
         _ => false,
@@ -172,13 +172,18 @@ impl<'p> Interpreter<'p> {
             return Ok(var.value.clone());
         }
         match self.options.get(name) {
-            Some(info) if info.fields.is_none() => Ok(Value::Record(Rc::new(RecordValue {
-                ty: name.to_string(),
-                choice: Some(info.choice.to_string()),
-                fields: Vec::new(),
-            }))),
+            Some(info) if info.fields.is_none() => {
+                let shape = RecordShape { ty: name.to_string(), choice: Some(info.choice.to_string()), fields: Vec::new() };
+                Ok(Value::Record(Rc::new(RecordValue { shape: Rc::new(shape), values: Vec::new() })))
+            }
             _ => Err(failure(format!("I don't know anything called `{name}`."), span)),
         }
+    }
+
+    /// The shared shape of a record type or choice option.
+    fn shape_of(&mut self, name: &str, choice: Option<String>, fields: Vec<String>) -> Rc<RecordShape> {
+        let shape = self.shapes.entry(name.to_string()).or_insert_with(|| Rc::new(RecordShape { ty: name.to_string(), choice, fields }));
+        Rc::clone(shape)
     }
 
     /// `new T with field value …` for a record or a choice option with fields (spec §4.9).
@@ -200,7 +205,8 @@ impl<'p> Interpreter<'p> {
                 return Err(failure(format!("The field `{}` is given twice.", field.name), field.span));
             }
         }
-        let mut fields = Vec::with_capacity(defs.len());
+        let mut values = Vec::with_capacity(defs.len());
+        let names: Vec<String> = defs.iter().map(|(n, _, _)| n.to_string()).collect();
         for (field, field_ty, default) in defs {
             let expr = match given.iter().find(|(f, _)| f.name == field) {
                 Some((_, e)) => e,
@@ -212,9 +218,10 @@ impl<'p> Interpreter<'p> {
             } else {
                 value
             };
-            fields.push((field.to_string(), value));
+            values.push(value);
         }
-        Ok(Value::Record(Rc::new(RecordValue { ty: name.to_string(), choice, fields })))
+        let shape = self.shape_of(name, choice, names);
+        Ok(Value::Record(Rc::new(RecordValue { shape, values })))
     }
 }
 

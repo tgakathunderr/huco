@@ -14,7 +14,10 @@ mod runtime_values;
 
 pub use lower::{lower_program, Unsupported};
 
+use std::rc::Rc;
+
 use crate::check::TypeInfo;
+use crate::interp::value::RecordShape;
 use crate::parser::ParseOutput;
 
 /// Why a program could not be run as native code.
@@ -42,16 +45,16 @@ pub struct RunInfo<'a> {
 pub fn run(parsed: &ParseOutput, info: &TypeInfo, run: RunInfo) -> Result<(), NativeError> {
     let module = lower_program(&parsed.program, &parsed.tables, info, run.src).map_err(NativeError::Unsupported)?;
     let compiled = codegen::compile(&module).map_err(NativeError::Codegen)?;
-    runtime::install(runtime::Program {
+    let shapes = module.shapes.into_iter().map(|s| Rc::new(RecordShape { ty: s.name, choice: s.choice, fields: s.fields }));
+    let tables = runtime::Tables { texts: module.texts, types: module.types, shapes: shapes.collect() };
+    let program = runtime::Program {
         file: run.file.to_string(),
         src: run.src.to_string(),
         sites: module.sites,
-        texts: module.texts,
-        types: module.types,
-        shapes: module.shapes,
         args: run.args,
         seed: run.seed,
-    });
+    };
+    runtime::install(program, tables);
     compiled.run_main();
     runtime::finish();
     Ok(())

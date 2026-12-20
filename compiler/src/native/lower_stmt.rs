@@ -4,13 +4,27 @@
 use super::lower::{unsupported, FnLower, L};
 use super::mir::{CheckedOp, Inst, Local, MTy, Operand, Rt, Rvalue, Terminator, UpdateOp};
 use crate::ast::{BinOp as AstOp, Expr, ExprKind, Ident, Place, Stmt, StmtKind};
+use crate::check::types::Ty;
 use crate::token::Span;
 
-/// A variable and the steps into it: pairs of (0, index value) or (1, field name id).
+/// A variable and the steps into it, as pairs: (0, index value), (1, field) or
+/// (2, whole-number index). A field's payload is its name's text id plus
+/// (position + 1) << 32 when the record type is known. `ty` is the checked type at
+/// the end of the path, where it is known.
 pub(crate) struct Path {
     pub root: Local,
     pub root_ty: MTy,
     pub steps: Vec<Operand>,
+    pub ty: Option<Ty>,
+}
+
+/// The type of an item of a collection of a known type.
+fn item_type(t: Option<&Ty>) -> Option<Ty> {
+    match t? {
+        Ty::List(x) | Ty::Set(x) => Some((**x).clone()),
+        Ty::Map(_, v) => Some((**v).clone()),
+        _ => None,
+    }
 }
 
 impl FnLower<'_, '_> {
@@ -61,9 +75,8 @@ impl FnLower<'_, '_> {
             self.store(local, lt, v, t);
             return Ok(());
         }
-        let v = self.boxed(v, t);
         let path = self.place_path(place)?;
-        self.update(UpdateOp::Set, &path, v, span)
+        self.update(UpdateOp::Set, &path, v, t, span)
     }
 
     /// `add`, `subtract`, `multiply`, `divide` and `remove`.
@@ -74,9 +87,8 @@ impl FnLower<'_, '_> {
                 return self.change_number(local, lt, v, t, op, span, id);
             }
         }
-        let v = self.boxed(v, t);
         let path = self.place_path(target)?;
-        self.update(op, &path, v, span)
+        self.update(op, &path, v, t, span)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -95,13 +107,42 @@ impl FnLower<'_, '_> {
         Ok(())
     }
 
-    /// Changes the value at the end of a path through the runtime.
-    pub(crate) fn update(&mut self, op: UpdateOp, path: &Path, v: Operand, span: Span) -> L<()> {
+    /// Changes the value at the end of a path through the runtime. A number or
+    /// Boolean goes as it is, without boxing.
+    pub(crate) fn update(&mut self, op: UpdateOp, path: &Path, v: Operand, t: MTy, span: Span) -> L<()> {
         if path.root_ty != MTy::Val {
             return unsupported("changing part of a number", span);
         }
-        self.rt_array_do(Rt::Update(op), vec![Operand::Local(path.root), v], path.steps.clone(), span);
+        let rt = if t == MTy::Val { Rt::Update(op) } else { Rt::UpdateAs(op, t) };
+        self.rt_array_do(rt, vec![Operand::Local(path.root), v], path.steps.clone(), span);
         Ok(())
+    }
+
+    /// Adds an index step: a whole number goes as a machine value.
+    fn index_step(&mut self, path: &mut Path, index: &Expr) -> L<()> {
+        let (i, it) = self.value(index)?;
+        if it == MTy::Int {
+            path.steps.extend([Operand::Int(2), i]);
+        } else {
+            let i = self.boxed(i, it);
+            path.steps.extend([Operand::Int(0), i]);
+        }
+        path.ty = item_type(path.ty.as_ref());
+        Ok(())
+    }
+
+    /// Adds a field step, with the field's position when the record type is known.
+    fn field_step(&mut self, path: &mut Path, name: &Ident) {
+        let id = i64::from(self.lw.text(&name.name));
+        let position = self.field_position(path.ty.as_ref(), &name.name);
+        let payload = id | position.map_or(0, |p| (i64::from(p) + 1) << 32);
+        path.steps.extend([Operand::Int(1), Operand::Int(payload)]);
+        path.ty = self.field_type(path.ty.as_ref(), &name.name);
+    }
+
+    fn root_path(&self, name: &str) -> Option<Path> {
+        let (root, root_ty) = self.lookup(name)?;
+        Some(Path { root, root_ty, steps: Vec::new(), ty: self.var_types.get(&root).cloned() })
     }
 
     fn return_stmt(&mut self, value: Option<&Expr>, span: Span) -> L<()> {
@@ -124,20 +165,18 @@ impl FnLower<'_, '_> {
 
     pub(crate) fn place_path(&mut self, place: &Place) -> L<Path> {
         match place {
-            Place::Name(id) => match self.lookup(&id.name) {
-                Some((root, root_ty)) => Ok(Path { root, root_ty, steps: Vec::new() }),
+            Place::Name(id) => match self.root_path(&id.name) {
+                Some(path) => Ok(path),
                 None => unsupported("an unknown variable", id.span),
             },
             Place::Item { index, of } => {
                 let mut path = self.place_path(of)?;
-                let i = self.expr_as(index, MTy::Val)?;
-                path.steps.extend([Operand::Int(0), i]);
+                self.index_step(&mut path, index)?;
                 Ok(path)
             }
             Place::Field { name, of } | Place::Possessive { of, name } => {
                 let mut path = self.place_path(of)?;
-                let id = self.lw.text(&name.name);
-                path.steps.extend([Operand::Int(1), Operand::Int(i64::from(id))]);
+                self.field_step(&mut path, name);
                 Ok(path)
             }
         }
@@ -146,20 +185,18 @@ impl FnLower<'_, '_> {
     /// The place an expression names, for `changing` inputs.
     pub(crate) fn expr_path(&mut self, e: &Expr) -> L<Option<Path>> {
         Ok(Some(match &e.kind {
-            ExprKind::Name(n) => match self.lookup(n) {
-                Some((root, root_ty)) => Path { root, root_ty, steps: Vec::new() },
+            ExprKind::Name(n) => match self.root_path(n) {
+                Some(path) => path,
                 None => return Ok(None),
             },
             ExprKind::Item { index, of } => {
                 let Some(mut path) = self.expr_path(of)? else { return Ok(None) };
-                let i = self.expr_as(index, MTy::Val)?;
-                path.steps.extend([Operand::Int(0), i]);
+                self.index_step(&mut path, index)?;
                 path
             }
             ExprKind::Field { name, of } | ExprKind::Possessive { of, name } => {
                 let Some(mut path) = self.expr_path(of)? else { return Ok(None) };
-                let id = self.lw.text(&name.name);
-                path.steps.extend([Operand::Int(1), Operand::Int(i64::from(id))]);
+                self.field_step(&mut path, name);
                 path
             }
             _ => return Ok(None),
@@ -173,8 +210,7 @@ impl FnLower<'_, '_> {
             self.store(path.root, path.root_ty, v, t);
             return Ok(());
         }
-        let v = self.boxed(v, t);
-        self.update(UpdateOp::Set, &path, v, span)
+        self.update(UpdateOp::Set, &path, v, t, span)
     }
 
     /// `+ - * /` on numbers of type `t`: checked for Integers, plain for Decimals.

@@ -236,13 +236,8 @@ impl FnLower<'_, '_> {
                 let (bind, next) = (self.new_block(), self.new_block());
                 self.terminate(Terminator::Branch(hit, bind, next));
                 self.switch_to(bind);
-                if let CasePattern::Data { bindings, .. } = pattern {
-                    for (field, var) in bindings {
-                        let id = self.lw.text(&field.name);
-                        let v = self.rt_value(Rt::Field(id), vec![s], MTy::Val, subject.span);
-                        let (local, lt) = self.case_var(var);
-                        self.store(local, lt, v, MTy::Val);
-                    }
+                if let CasePattern::Data { ty, bindings } = pattern {
+                    self.bind_fields(s, &ty.name, bindings, subject.span);
                 }
                 self.terminate(Terminator::Jump(body));
                 self.switch_to(next);
@@ -267,6 +262,21 @@ impl FnLower<'_, '_> {
         self.terminate(Terminator::Jump(end));
         self.switch_to(end);
         Ok(())
+    }
+
+    /// Binds the fields of a matched choice option to variables.
+    fn bind_fields(&mut self, subject: Operand, option: &str, bindings: &[(Ident, Ident)], span: Span) {
+        for (field, var) in bindings {
+            let id = self.lw.text(&field.name);
+            let fields = self.lw.options.get(option).and_then(|o| o.fields).unwrap_or(&[]);
+            let position = fields.iter().position(|(f, _)| f.name == field.name).and_then(|p| u32::try_from(p).ok());
+            let (local, lt) = self.case_var(var);
+            let v = match lt {
+                MTy::Val => self.rt_value(Rt::Field(id, position), vec![subject], MTy::Val, span),
+                t => self.rt_value(Rt::FieldAs(id, position, t), vec![subject], t, span),
+            };
+            self.store(local, lt, v, lt);
+        }
     }
 
     /// A variable a case pattern binds; several patterns of one case share it.

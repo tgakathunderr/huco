@@ -8,14 +8,15 @@
 
 use std::rc::Rc;
 
-use super::runtime::{exit_program, fail, or_fail, text_of, with};
+use super::runtime::{exit_program, fail, or_fail, tables, text, with};
 use crate::ast::{BinOp, CmpOp};
 use crate::interp::builtins::{run_builtin, BuiltinError};
 use crate::interp::eval::{field_of, is_type, item_of};
 use crate::interp::exec::{add_into, remove_at, remove_value, update_number};
 use crate::interp::ops;
-use crate::interp::place::{modify_value, write_slot, Step};
+use crate::interp::place::{modify_value, write_slot, StepRef};
 use crate::interp::value::{text_form, RecordValue, Value};
+use crate::ast::Type;
 
 pub(crate) fn new_val(v: Value) -> i64 {
     Box::into_raw(Box::new(v)) as i64
@@ -88,7 +89,11 @@ pub(crate) extern "C" fn rt_drop(p: i64) {
 // ----- making and unpacking values -----
 
 pub(crate) extern "C" fn rt_text(id: i64) -> i64 {
-    new_val(Value::text(text_of(id)))
+    new_val(Value::text(text(id)))
+}
+
+fn type_of(id: i64) -> Option<&'static Type> {
+    tables().zip(usize::try_from(id).ok()).and_then(|(t, i)| t.types.get(i))
 }
 
 pub(crate) extern "C" fn rt_box_int(i: i64) -> i64 {
@@ -159,26 +164,23 @@ pub(crate) extern "C" fn rt_make_map(ptr: i64, len: i64) -> i64 {
 }
 
 pub(crate) extern "C" fn rt_make_record(shape: i64, ptr: i64, len: i64) -> i64 {
-    let found = with(|ctx| usize::try_from(shape).ok().and_then(|i| ctx.program.shapes.get(i)).cloned()).flatten();
+    let found = tables().zip(usize::try_from(shape).ok()).and_then(|(t, i)| t.shapes.get(i));
     let Some(shape) = found else { return new_val(Value::Nothing) };
-    let fields = shape.fields.into_iter().zip(values(ptr, len)).collect();
-    new_val(Value::Record(Rc::new(RecordValue { ty: shape.name, choice: shape.choice, fields })))
+    new_val(Value::Record(Rc::new(RecordValue { shape: Rc::clone(shape), values: values(ptr, len) })))
 }
 
 // ----- questions and operators -----
 
 pub(crate) extern "C" fn rt_convert(ty: i64, p: i64, site: i64) -> i64 {
-    let found = with(|ctx| usize::try_from(ty).ok().and_then(|i| ctx.program.types.get(i)).cloned()).flatten();
-    let result = match found {
-        Some(t) => ops::convert(v(p), &t),
+    let result = match type_of(ty) {
+        Some(t) => ops::convert(v(p), t),
         None => Ok(Value::Nothing),
     };
     new_val(or_fail(result.map(Some), site).unwrap_or(Value::Nothing))
 }
 
 pub(crate) extern "C" fn rt_is_type(ty: i64, p: i64) -> u8 {
-    let found = with(|ctx| usize::try_from(ty).ok().and_then(|i| ctx.program.types.get(i)).cloned()).flatten();
-    flag(found.is_some_and(|t| is_type(v(p), &t)))
+    flag(type_of(ty).is_some_and(|t| is_type(v(p), t)))
 }
 
 pub(crate) extern "C" fn rt_is_nothing(p: i64) -> u8 {
@@ -214,14 +216,69 @@ pub(crate) extern "C" fn rt_item_int(container: i64, index: i64, site: i64) -> i
     new_val(or_fail(result, site).unwrap_or(Value::Nothing))
 }
 
-pub(crate) extern "C" fn rt_field(name: i64, record: i64, site: i64) -> i64 {
-    let result = field_of(v(record), &text_of(name)).map(Some);
-    new_val(or_fail(result, site).unwrap_or(Value::Nothing))
+/// An item of a list by a whole-number position, without copying the list.
+fn item_ref(container: i64, index: i64, site: i64) -> Option<Value> {
+    if let Value::List(xs) = v(container) {
+        if index >= 1 && (index as usize) <= xs.len() {
+            return Some(xs[index as usize - 1].clone());
+        }
+    }
+    or_fail(item_of(v(container), &Value::Int(index)).map(Some), site)
+}
+
+pub(crate) extern "C" fn rt_item_int_int(container: i64, index: i64, site: i64) -> i64 {
+    item_ref(container, index, site).map_or(0, |x| as_int(&x))
+}
+
+pub(crate) extern "C" fn rt_item_int_dec(container: i64, index: i64, site: i64) -> f64 {
+    item_ref(container, index, site).and_then(|x| x.as_f64()).unwrap_or(0.0)
+}
+
+pub(crate) extern "C" fn rt_item_int_bool(container: i64, index: i64, site: i64) -> u8 {
+    flag(matches!(item_ref(container, index, site), Some(Value::Bool(true))))
+}
+
+fn as_int(x: &Value) -> i64 {
+    match x {
+        Value::Int(i) => *i,
+        Value::Dec(d) => *d as i64,
+        _ => 0,
+    }
+}
+
+/// A field of a record: at `position` (known from the record's checked type, or -1),
+/// else found by name.
+fn field_ref<'a>(name: i64, position: i64, record: i64, site: i64) -> Option<&'a Value> {
+    if let Value::Record(r) = v(record) {
+        if let Some(value) = usize::try_from(position).ok().and_then(|i| r.values.get(i)) {
+            return Some(value);
+        }
+        if let Some(value) = r.field(text(name)) {
+            return Some(value);
+        }
+    }
+    or_fail(field_of(v(record), text(name)).map(|_| None), site)
+}
+
+pub(crate) extern "C" fn rt_field(name: i64, position: i64, record: i64, site: i64) -> i64 {
+    new_val(field_ref(name, position, record, site).cloned().unwrap_or(Value::Nothing))
+}
+
+pub(crate) extern "C" fn rt_field_int(name: i64, position: i64, record: i64, site: i64) -> i64 {
+    field_ref(name, position, record, site).map_or(0, as_int)
+}
+
+pub(crate) extern "C" fn rt_field_dec(name: i64, position: i64, record: i64, site: i64) -> f64 {
+    field_ref(name, position, record, site).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+pub(crate) extern "C" fn rt_field_bool(name: i64, position: i64, record: i64, site: i64) -> u8 {
+    flag(matches!(field_ref(name, position, record, site), Some(Value::Bool(true))))
 }
 
 pub(crate) extern "C" fn rt_record_is(name: i64, options_only: i64, p: i64) -> u8 {
-    let name = text_of(name);
-    flag(matches!(v(p), Value::Record(r) if r.ty == name && (options_only == 0 || r.choice.is_some())))
+    let name = text(name);
+    flag(matches!(v(p), Value::Record(r) if r.ty() == name && (options_only == 0 || r.choice().is_some())))
 }
 
 // ----- `for each` -----
@@ -270,51 +327,69 @@ pub(crate) extern "C" fn rt_pair_value(p: i64, i: i64) -> i64 {
 
 // ----- changing places -----
 
-/// The steps of a path: pairs of (0, index value) or (1, field name text id).
-fn steps(ptr: i64, len: i64) -> Vec<Step> {
-    // SAFETY: see `array`.
-    let raw = unsafe { array(ptr, len) };
-    raw.chunks(2)
-        .filter_map(|pair| match pair {
-            [0, p] => Some(Step::Index(v(*p).clone())),
-            [_, id] => Some(Step::Field(text_of(*id))),
-            _ => None,
-        })
-        .collect()
+/// The steps of a path, as pairs: (0, index value), (1, field) or (2, whole-number
+/// index). A field's payload is its name's text id plus (position + 1) << 32.
+fn steps<'a>(ptr: i64, len: i64) -> impl ExactSizeIterator<Item = StepRef<'static>> + 'a {
+    // SAFETY: see `array`; the steps are used only during the call that passed them.
+    let raw: &'a [i64] = unsafe { array(ptr, len) };
+    raw.chunks_exact(2).map(|pair| match pair[0] {
+        0 => StepRef::Index(v(pair[1]).clone()),
+        2 => StepRef::Index(Value::Int(pair[1])),
+        _ => {
+            let position = usize::try_from(pair[1] >> 32).ok().and_then(|p| p.checked_sub(1));
+            StepRef::Field(text(pair[1] & 0xFFFF_FFFF), position)
+        }
+    })
 }
 
 /// Changes the value in a variable (`root`) at the end of a path.
-pub(crate) extern "C" fn rt_update(op: i64, root: i64, arg: i64, ptr: i64, len: i64, site: i64) {
+fn update(op: i64, root: i64, arg: Value, ptr: i64, len: i64, site: i64) {
     if root == 0 {
         return;
     }
     // SAFETY: `root` is the live, unshared box of a variable, passed only for this call.
     let root = unsafe { val_mut(root) };
-    let (path, arg) = (steps(ptr, len), v(arg).clone());
+    let path = steps(ptr, len);
     let result = match op {
-        0 => modify_value(root, &path, true, |slot| {
+        0 => modify_value(root, path, true, |slot| {
             write_slot(slot, arg);
             Ok(())
         }),
-        1 => modify_value(root, &path, false, |slot| add_into(slot, arg)),
-        2 => modify_value(root, &path, false, |slot| update_number(slot, BinOp::Sub, &arg)),
-        3 => modify_value(root, &path, false, |slot| update_number(slot, BinOp::Mul, &arg)),
-        4 => modify_value(root, &path, false, |slot| update_number(slot, BinOp::Div, &arg)),
-        5 => modify_value(root, &path, false, |slot| remove_at(slot, &arg)),
-        _ => modify_value(root, &path, false, |slot| remove_value(slot, &arg)),
+        1 => modify_value(root, path, false, |slot| add_into(slot, arg)),
+        2 => modify_value(root, path, false, |slot| update_number(slot, BinOp::Sub, &arg)),
+        3 => modify_value(root, path, false, |slot| update_number(slot, BinOp::Mul, &arg)),
+        4 => modify_value(root, path, false, |slot| update_number(slot, BinOp::Div, &arg)),
+        5 => modify_value(root, path, false, |slot| remove_at(slot, &arg)),
+        _ => modify_value(root, path, false, |slot| remove_value(slot, &arg)),
     };
     or_fail(result, site);
+}
+
+pub(crate) extern "C" fn rt_update(op: i64, root: i64, arg: i64, ptr: i64, len: i64, site: i64) {
+    update(op, root, v(arg).clone(), ptr, len, site);
+}
+
+pub(crate) extern "C" fn rt_update_int(op: i64, root: i64, arg: i64, ptr: i64, len: i64, site: i64) {
+    update(op, root, Value::Int(arg), ptr, len, site);
+}
+
+pub(crate) extern "C" fn rt_update_dec(op: i64, root: i64, arg: f64, ptr: i64, len: i64, site: i64) {
+    update(op, root, Value::Dec(arg), ptr, len, site);
+}
+
+pub(crate) extern "C" fn rt_update_bool(op: i64, root: i64, arg: u8, ptr: i64, len: i64, site: i64) {
+    update(op, root, Value::Bool(arg != 0), ptr, len, site);
 }
 
 // ----- prelude phrases -----
 
 /// Runs a prelude phrase. Inputs marked in `changing` are written back in place.
 pub(crate) extern "C" fn rt_builtin(name: i64, changing: i64, ptr: i64, len: i64, site: i64) -> i64 {
-    let name = text_of(name);
+    let name = text(name);
     // SAFETY: see `array`.
     let pointers = unsafe { array(ptr, len) }.to_vec();
     let mut args = values(ptr, len);
-    let result = with(|ctx| run_builtin(ctx, &name, &mut args)).unwrap_or(Err(BuiltinError::Missing));
+    let result = with(|ctx| run_builtin(ctx, name, &mut args)).unwrap_or(Err(BuiltinError::Missing));
     for (i, (&p, arg)) in pointers.iter().zip(args).enumerate() {
         if changing & (1 << i) != 0 && p != 0 {
             // SAFETY: a `changing` input is the live, unshared box of a variable or temporary.

@@ -6,33 +6,44 @@
 //! A failure inside a `try` sets `FAILING`, which compiled code tests after each
 //! call that can fail; outside a `try` a failure ends the program at once.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::io::{BufRead, BufReader, BufWriter, Stdout, Write};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 
-use super::mir::{FailKind, Shape};
+use super::mir::FailKind;
 use super::runtime_values::{new_val, val_ref};
 use crate::ast::Type;
 use crate::interp::builtins::{next_random, seed, Host};
 use crate::interp::exec::show;
 use crate::interp::ops::{decimal_to_integer, DIVIDE_BY_ZERO, TOO_BIG};
-use crate::interp::value::{format_decimal, text_form, Value};
+use crate::interp::value::{format_decimal, text_form, RecordShape, Value};
 use crate::interp::{render_failure, Failure, MAX_CALL_DEPTH};
 use crate::token::Span;
 
 /// Set while a caught failure is on its way to its `try` handler.
 pub(crate) static FAILING: AtomicU8 = AtomicU8::new(0);
 
+/// How many phrase calls are in progress. Compiled code keeps this up to date
+/// itself, and records each call's site in `CALL_SITES`.
+pub(crate) static CALL_DEPTH: AtomicI64 = AtomicI64::new(0);
+pub(crate) static CALL_SITES: [AtomicI64; MAX_CALL_DEPTH] = [const { AtomicI64::new(0) }; MAX_CALL_DEPTH];
+
 /// What the runtime knows about the program it runs.
 pub(crate) struct Program {
     pub file: String,
     pub src: String,
     pub sites: Vec<(usize, usize)>,
-    pub texts: Vec<String>,
-    pub types: Vec<Type>,
-    pub shapes: Vec<Shape>,
     pub args: Vec<String>,
     pub seed: Option<u64>,
+}
+
+/// The program's texts, types and record shapes. They never change while it runs,
+/// so they are kept for the whole run and read without copying.
+pub(crate) struct Tables {
+    pub texts: Vec<String>,
+    pub types: Vec<Type>,
+    pub shapes: Vec<Rc<RecordShape>>,
 }
 
 pub(crate) struct Context {
@@ -40,8 +51,6 @@ pub(crate) struct Context {
     out: BufWriter<Stdout>,
     input: Box<dyn BufRead>,
     rng: u64,
-    /// The site of each phrase call in progress, innermost last.
-    calls: Vec<i64>,
     try_depth: usize,
     caught: Option<(String, i64)>,
     caught_site: i64,
@@ -49,16 +58,25 @@ pub(crate) struct Context {
 
 thread_local! {
     static CTX: RefCell<Option<Context>> = const { RefCell::new(None) };
+    static TABLES: Cell<Option<&'static Tables>> = const { Cell::new(None) };
 }
 
-pub(crate) fn install(program: Program) {
+/// The program's tables (installed before it runs).
+pub(crate) fn tables() -> Option<&'static Tables> {
+    TABLES.with(Cell::get)
+}
+
+pub(crate) fn install(program: Program, tables: Tables) {
+    // Kept until the process ends: compiled code reads them for the whole run.
+    let tables: &'static Tables = Box::leak(Box::new(tables));
+    TABLES.with(|t| t.set(Some(tables)));
+    CALL_DEPTH.store(0, Ordering::Relaxed);
     let rng = seed(program.seed);
     let ctx = Context {
         program,
         out: BufWriter::new(std::io::stdout()),
         input: Box::new(BufReader::new(std::io::stdin())),
         rng,
-        calls: Vec::new(),
         try_depth: 0,
         caught: None,
         caught_site: -1,
@@ -79,8 +97,9 @@ pub(crate) fn with<T>(f: impl FnOnce(&mut Context) -> T) -> Option<T> {
 }
 
 /// The text with the given id (texts are registered by the compiler).
-pub(crate) fn text_of(id: i64) -> String {
-    with(|ctx| usize::try_from(id).ok().and_then(|i| ctx.program.texts.get(i)).cloned()).flatten().unwrap_or_default()
+pub(crate) fn text(id: i64) -> &'static str {
+    let found = tables().zip(usize::try_from(id).ok()).and_then(|(t, i)| t.texts.get(i));
+    found.map_or("", String::as_str)
 }
 
 impl Host for Context {
@@ -145,7 +164,7 @@ pub(crate) fn exit_program(code: i32) -> ! {
 // ----- output -----
 
 pub(crate) extern "C" fn rt_write_text(id: i64) {
-    put(&text_of(id));
+    put(text(id));
 }
 
 pub(crate) extern "C" fn rt_write_int(x: i64) {
@@ -182,8 +201,9 @@ pub(crate) extern "C" fn rt_fail(kind: i64, site: i64) {
 }
 
 pub(crate) extern "C" fn rt_fail_no_value(id: i64) {
-    let site = with(|ctx| ctx.calls.last().copied()).flatten().unwrap_or(-1);
-    fail(text_of(id), site);
+    let depth = CALL_DEPTH.load(Ordering::Relaxed);
+    let site = usize::try_from(depth - 1).ok().and_then(|d| CALL_SITES.get(d)).map_or(-1, |s| s.load(Ordering::Relaxed));
+    fail(text(id).to_string(), site);
 }
 
 pub(crate) extern "C" fn rt_fail_value(v: i64, site: i64) {
@@ -192,14 +212,14 @@ pub(crate) extern "C" fn rt_fail_value(v: i64, site: i64) {
 }
 
 pub(crate) extern "C" fn rt_check_failed(id: i64, site: i64) {
-    fail(format!("This check failed: {}", text_of(id)), site);
+    fail(format!("This check failed: {}", text(id)), site);
 }
 
 pub(crate) extern "C" fn rt_check_failed_sides(id: i64, left: i64, right: i64, site: i64) {
     // SAFETY: as in `rt_write_val`.
     let (l, r) = unsafe { (val_ref(left), val_ref(right)) };
     let details = format!("The left side is {} and the right side is {}.", show(l), show(r));
-    fail(format!("This check failed: {}\n{details}", text_of(id)), site);
+    fail(format!("This check failed: {}\n{details}", text(id)), site);
 }
 
 pub(crate) extern "C" fn rt_no_case_matches(v: i64, site: i64) {
@@ -209,21 +229,9 @@ pub(crate) extern "C" fn rt_no_case_matches(v: i64, site: i64) {
 
 // ----- phrase calls and `try` -----
 
-pub(crate) extern "C" fn rt_enter_call(site: i64) {
-    let too_deep = with(|ctx| {
-        if ctx.calls.len() >= MAX_CALL_DEPTH {
-            return true;
-        }
-        ctx.calls.push(site);
-        false
-    });
-    if too_deep == Some(true) {
-        rt_fail(FailKind::CallDepth as i64, site);
-    }
-}
-
-pub(crate) extern "C" fn rt_leave_call() {
-    with(|ctx| ctx.calls.pop());
+/// Called by compiled code when a phrase call would go deeper than allowed.
+pub(crate) extern "C" fn rt_too_deep(site: i64) {
+    rt_fail(FailKind::CallDepth as i64, site);
 }
 
 pub(crate) extern "C" fn rt_try_begin() {

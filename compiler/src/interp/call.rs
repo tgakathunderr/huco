@@ -19,7 +19,7 @@ fn accepts(value: &Value, ty: &Type, promote: bool, interp: &Interpreter) -> boo
             ("Boolean", Value::Bool(_)) | ("Nothing", Value::Nothing) => true,
             ("Decimal", Value::Int(_)) => promote,
             ("Integer" | "Decimal" | "Text" | "Boolean" | "Nothing", _) => false,
-            (_, Value::Record(r)) if interp.is_user_type(name) => r.ty == *name || r.choice.as_deref() == Some(name),
+            (_, Value::Record(r)) if interp.is_user_type(name) => r.ty() == *name || r.choice() == Some(name),
             // Anything else is a type variable such as `T`.
             _ => !interp.is_user_type(name),
         },

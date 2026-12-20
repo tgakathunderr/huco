@@ -4,7 +4,7 @@
 
 use cranelift_codegen::ir::{types, Type};
 
-use super::mir::{Cmp, FailKind, Rt, UpdateOp};
+use super::mir::{Cmp, FailKind, MTy, Rt, UpdateOp};
 use super::runtime as r;
 use super::runtime_values as v;
 
@@ -103,8 +103,8 @@ fn numbers_and_calls(rt: Rt) -> Option<RtFn> {
         Rt::RandomInt => make("rt_random_int", vec![], spec(&[I64, I64], Some(I64), true), r::rt_random_int as *const u8),
         Rt::RandomDec => make("rt_random_dec", vec![], spec(&[], Some(F64), false), r::rt_random_dec as *const u8),
         Rt::SqrtChecked => make("rt_sqrt", vec![], spec(&[F64], Some(F64), true), r::rt_sqrt as *const u8),
-        Rt::EnterCall => make("rt_enter_call", vec![], spec(&[], None, true), r::rt_enter_call as *const u8),
-        Rt::LeaveCall => make("rt_leave_call", vec![], NONE, r::rt_leave_call as *const u8),
+        // Calls are counted inline; the runtime is called only when they go too deep.
+        Rt::EnterCall => make("rt_too_deep", vec![], spec(&[], None, true), r::rt_too_deep as *const u8),
         Rt::TryBegin => make("rt_try_begin", vec![], NONE, r::rt_try_begin as *const u8),
         Rt::TryEnd => make("rt_try_end", vec![], NONE, r::rt_try_end as *const u8),
         Rt::TakeFailure => make("rt_take_failure", vec![], spec(&[], Some(I64), false), r::rt_take_failure as *const u8),
@@ -142,11 +142,14 @@ fn values(rt: Rt) -> RtFn {
         }
         Rt::Item => make("rt_item", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item as *const u8),
         Rt::ItemInt => make("rt_item_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int as *const u8),
-        Rt::Field(id) => make("rt_field", vec![id.into()], spec(&[I64], Some(I64), true), v::rt_field as *const u8),
+        Rt::ItemIntAs(t) => item_as(t),
+        Rt::Field(id, pos) => make("rt_field", field_consts(id, pos), spec(&[I64], Some(I64), true), v::rt_field as *const u8),
+        Rt::FieldAs(id, pos, t) => field_as(field_consts(id, pos), t),
         Rt::RecordIs(id, opts) => {
             make("rt_record_is", vec![id.into(), i64::from(opts)], VAL_TO_BOOL, v::rt_record_is as *const u8)
         }
         Rt::Update(op) => with_array(make("rt_update", vec![op as i64], spec(&[I64, I64], None, true), v::rt_update as *const u8)),
+        Rt::UpdateAs(op, t) => with_array(update_as(op, t)),
         Rt::Builtin(id, mask) => {
             with_array(make("rt_builtin", vec![id.into(), mask.into()], spec(&[], Some(I64), true), v::rt_builtin as *const u8))
         }
@@ -157,6 +160,38 @@ fn values(rt: Rt) -> RtFn {
         Rt::PairValue => make("rt_pair_value", vec![], TWO_TO_VAL, v::rt_pair_value as *const u8),
         // Handled by the other tables.
         _ => make("rt_newline", vec![], NONE, r::rt_newline as *const u8),
+    }
+}
+
+fn field_consts(id: u32, position: Option<u32>) -> Vec<i64> {
+    vec![id.into(), position.map_or(-1, i64::from)]
+}
+
+fn item_as(t: MTy) -> RtFn {
+    match t {
+        MTy::Int => make("rt_item_int_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int_int as *const u8),
+        MTy::Dec => make("rt_item_int_dec", vec![], spec(&[I64, I64], Some(F64), true), v::rt_item_int_dec as *const u8),
+        MTy::Bool => make("rt_item_int_bool", vec![], spec(&[I64, I64], Some(I8), true), v::rt_item_int_bool as *const u8),
+        MTy::Val => make("rt_item_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int as *const u8),
+    }
+}
+
+fn field_as(consts: Vec<i64>, t: MTy) -> RtFn {
+    match t {
+        MTy::Int => make("rt_field_int", consts, spec(&[I64], Some(I64), true), v::rt_field_int as *const u8),
+        MTy::Dec => make("rt_field_dec", consts, spec(&[I64], Some(F64), true), v::rt_field_dec as *const u8),
+        MTy::Bool => make("rt_field_bool", consts, spec(&[I64], Some(I8), true), v::rt_field_bool as *const u8),
+        MTy::Val => make("rt_field", consts, spec(&[I64], Some(I64), true), v::rt_field as *const u8),
+    }
+}
+
+fn update_as(op: UpdateOp, t: MTy) -> RtFn {
+    let consts = vec![op as i64];
+    match t {
+        MTy::Int => make("rt_update_int", consts, spec(&[I64, I64], None, true), v::rt_update_int as *const u8),
+        MTy::Dec => make("rt_update_dec", consts, spec(&[I64, F64], None, true), v::rt_update_dec as *const u8),
+        MTy::Bool => make("rt_update_bool", consts, spec(&[I64, I8], None, true), v::rt_update_bool as *const u8),
+        MTy::Val => make("rt_update", consts, spec(&[I64, I64], None, true), v::rt_update as *const u8),
     }
 }
 
@@ -185,7 +220,6 @@ pub(super) fn all() -> Vec<RtFn> {
         Rt::RandomDec,
         Rt::SqrtChecked,
         Rt::EnterCall,
-        Rt::LeaveCall,
         Rt::TryBegin,
         Rt::TryEnd,
         Rt::TakeFailure,
@@ -213,9 +247,18 @@ pub(super) fn all() -> Vec<RtFn> {
         Rt::MakeRecord(0),
         Rt::Item,
         Rt::ItemInt,
-        Rt::Field(0),
+        Rt::ItemIntAs(MTy::Int),
+        Rt::ItemIntAs(MTy::Dec),
+        Rt::ItemIntAs(MTy::Bool),
+        Rt::Field(0, None),
+        Rt::FieldAs(0, None, MTy::Int),
+        Rt::FieldAs(0, None, MTy::Dec),
+        Rt::FieldAs(0, None, MTy::Bool),
         Rt::RecordIs(0, false),
         Rt::Update(UpdateOp::Set),
+        Rt::UpdateAs(UpdateOp::Set, MTy::Int),
+        Rt::UpdateAs(UpdateOp::Set, MTy::Dec),
+        Rt::UpdateAs(UpdateOp::Set, MTy::Bool),
         Rt::Builtin(0, 0),
         Rt::Iter,
         Rt::Len,

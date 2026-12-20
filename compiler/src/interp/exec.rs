@@ -375,10 +375,10 @@ fn match_case<'c>(value: &Value, pattern: &'c CasePattern) -> Option<Vec<(&'c st
         CasePattern::Text(t) => matches!(value, Value::Text(v) if **v == **t),
         CasePattern::Bool(b) => matches!(value, Value::Bool(v) if v == b),
         CasePattern::Nothing => matches!(value, Value::Nothing),
-        CasePattern::Option(name) => matches!(value, Value::Record(r) if r.choice.is_some() && r.ty == name.name),
+        CasePattern::Option(name) => matches!(value, Value::Record(r) if r.choice().is_some() && r.ty() == name.name),
         CasePattern::Data { ty, bindings } => {
             let Value::Record(r) = value else { return None };
-            if r.ty != ty.name {
+            if r.ty() != ty.name {
                 return None;
             }
             return bindings

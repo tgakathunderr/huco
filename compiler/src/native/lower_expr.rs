@@ -84,19 +84,23 @@ impl FnLower<'_, '_> {
             ExprKind::Item { index, of } => {
                 let c = self.expr_as(of, MTy::Val)?;
                 let (i, it) = self.value(index)?;
-                let v = match it {
-                    MTy::Int => self.rt_value(Rt::ItemInt, vec![c, i], MTy::Val, span),
+                match (it, self.ety(e)) {
+                    (MTy::Int, Some(t @ (MTy::Int | MTy::Dec | MTy::Bool))) => (self.rt_value(Rt::ItemIntAs(t), vec![c, i], t, span), t),
+                    (MTy::Int, _) => (self.rt_value(Rt::ItemInt, vec![c, i], MTy::Val, span), MTy::Val),
                     _ => {
                         let i = self.boxed(i, it);
-                        self.rt_value(Rt::Item, vec![c, i], MTy::Val, span)
+                        (self.rt_value(Rt::Item, vec![c, i], MTy::Val, span), MTy::Val)
                     }
-                };
-                (v, MTy::Val)
+                }
             }
             ExprKind::Field { name, of } | ExprKind::Possessive { of, name } => {
                 let r = self.expr_as(of, MTy::Val)?;
                 let id = self.lw.text(&name.name);
-                (self.rt_value(Rt::Field(id), vec![r], MTy::Val, span), MTy::Val)
+                let position = self.field_position(self.lw.info.expr(of.span), &name.name);
+                match self.ety(e) {
+                    Some(t @ (MTy::Int | MTy::Dec | MTy::Bool)) => (self.rt_value(Rt::FieldAs(id, position, t), vec![r], t, span), t),
+                    _ => (self.rt_value(Rt::Field(id, position), vec![r], MTy::Val, span), MTy::Val),
+                }
             }
             ExprKind::Call(call) => match self.call(call, None, span)? {
                 Some(result) => result,

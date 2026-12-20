@@ -13,6 +13,22 @@ pub(crate) enum Step {
     Field(String),
 }
 
+impl Step {
+    pub(crate) fn as_ref(&self) -> StepRef<'_> {
+        match self {
+            Step::Index(v) => StepRef::Index(v.clone()),
+            Step::Field(name) => StepRef::Field(name, None),
+        }
+    }
+}
+
+/// A step that borrows its field name; a field may also come with its position
+/// (known when the record type is known), which saves looking it up.
+pub(crate) enum StepRef<'s> {
+    Index(Value),
+    Field(&'s str, Option<usize>),
+}
+
 /// A variable and the steps into it, with every index already worked out.
 pub(crate) struct Path {
     pub root: Ident,
@@ -43,34 +59,35 @@ pub(crate) fn no_key_message(key: &Value) -> String {
 }
 
 /// Takes one step into a value for changing it. `create` adds a missing map key.
-fn step_mut<'v>(slot: &'v mut Value, step: &Step, create: bool) -> Result<&'v mut Value, String> {
+fn step_mut<'v>(slot: &'v mut Value, step: StepRef, create: bool) -> Result<&'v mut Value, String> {
     match step {
-        Step::Index(index) => match slot {
+        StepRef::Index(index) => match slot {
             Value::List(xs) => {
                 let len = xs.len();
                 match index {
-                    Value::Int(i) if *i >= 1 && (*i as usize) <= len => Ok(&mut Rc::make_mut(xs)[*i as usize - 1]),
-                    _ => Err(no_item_message(index, len)),
+                    Value::Int(i) if i >= 1 && (i as usize) <= len => Ok(&mut Rc::make_mut(xs)[i as usize - 1]),
+                    _ => Err(no_item_message(&index, len)),
                 }
             }
             Value::Map(m) => {
                 let m = Rc::make_mut(m);
-                match m.iter().position(|(k, _)| k == index) {
+                match m.iter().position(|(k, _)| *k == index) {
                     Some(p) => Ok(&mut m[p].1),
                     None if create => {
-                        m.push((index.clone(), Value::Nothing));
+                        m.push((index, Value::Nothing));
                         Ok(&mut m.last_mut().expect("just pushed").1)
                     }
-                    None => Err(no_key_message(index)),
+                    None => Err(no_key_message(&index)),
                 }
             }
             Value::Text(_) => Err("Text can't be changed one character at a time; build new text instead.".into()),
             other => Err(format!("I can't change an item of {}.", other.describe())),
         },
-        Step::Field(name) => match slot {
+        StepRef::Field(name, position) => match slot {
             Value::Record(r) => {
-                let ty = r.ty.clone();
-                Rc::make_mut(r).field_mut(name).ok_or_else(|| format!("{ty} has no field `{name}`."))
+                let at = position.filter(|&i| r.shape.fields.get(i).is_some_and(|n| n == name)).or_else(|| r.position(name));
+                let Some(at) = at else { return Err(format!("{} has no field `{name}`.", r.ty())) };
+                Ok(&mut Rc::make_mut(r).values[at])
             }
             other => Err(format!("`{name} of …` needs a record, but this is {}.", other.describe())),
         },
@@ -79,15 +96,15 @@ fn step_mut<'v>(slot: &'v mut Value, step: &Step, create: bool) -> Result<&'v mu
 
 /// Follows `steps` into `root` and changes what is there. `create` adds a missing
 /// map key at the last step.
-pub(crate) fn modify_value<T>(
+pub(crate) fn modify_value<'s, T>(
     root: &mut Value,
-    steps: &[Step],
+    steps: impl ExactSizeIterator<Item = StepRef<'s>>,
     create: bool,
     change: impl FnOnce(&mut Value) -> Result<T, String>,
 ) -> Result<T, String> {
     let mut slot = root;
     let last = steps.len().saturating_sub(1);
-    for (i, step) in steps.iter().enumerate() {
+    for (i, step) in steps.enumerate() {
         slot = step_mut(slot, step, create && i == last)?;
     }
     change(slot)
@@ -151,7 +168,7 @@ impl<'p> Interpreter<'p> {
                 span,
             ));
         }
-        modify_value(&mut var.value, &path.steps, create, change).map_err(|m| failure(m, span))
+        modify_value(&mut var.value, path.steps.iter().map(Step::as_ref), create, change).map_err(|m| failure(m, span))
     }
 
     /// `set place to value`: creates a plain variable if none is visible.
