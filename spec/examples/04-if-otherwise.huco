@@ -1,0 +1,14 @@
+-- Layer 1: conditions.
+set temperature to 23
+
+if temperature is more than 30:
+    say "It's hot."
+otherwise if temperature is at least 15:
+    say "It's pleasant."
+otherwise:
+    say "It's cold."
+
+if temperature > 20 and temperature < 25: say "Perfect weather!"
+
+if temperature is not 0:
+    say "Not freezing point."

@@ -1,0 +1,13 @@
+-- Layer 2: choices (enumerations) and `depending on`.
+a TrafficLight is one of: red, amber and green.
+
+to find next light after current (TrafficLight), giving TrafficLight:
+    depending on current:
+        red: return green
+        green: return amber
+        amber: return red
+
+set light to red
+repeat 4 times:
+    say "The light is {light}."
+    set light to next light after light

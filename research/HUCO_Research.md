@@ -1,0 +1,228 @@
+# HUCO (Human-Code): Research Report
+
+*Date: 2026-12-20. Status: research and first design direction, before any code.*
+
+## 1. Summary
+
+HUCO can be both an English language and a fast language, but only if two goals are kept apart:
+
+- **The surface is English.** Code reads as plain sentences.
+- **The meaning is exact.** Every sentence follows a fixed, formally defined grammar. It compiles to native machine code through a real compiler backend, with no AI and no guessing at compile time.
+
+All the earlier English-like languages ran into the same problem. They promised "write it any way you like" and then rejected sentences that looked perfectly good. HUCO should promise something smaller that it can keep: **"every program reads like English, and the compiler tells you exactly how to fix one that doesn't parse."**
+
+Speed then comes from ordinary compiler engineering: static types (inferred, so the user never writes them), value types, no garbage-collector pauses, and an optimizing backend (LLVM). English syntax costs nothing at runtime. It is thrown away once the parser has built its syntax tree.
+
+## 2. What came before, and what it teaches
+
+| Language | What it got right | Where it went wrong |
+|---|---|---|
+| **COBOL** (1959) | Business people could read it; it still runs banks | Very wordy; English made it longer, not easier |
+| **AppleScript** | `tell application "Finder" to ...` reads naturally | Hard to know what is valid; implicit type conversion gives surprising results |
+| **Inform 7** (open source since 2022) | The most natural-reading language in real use; compiles via its Inter IR, which can go down to C | Domain-specific (text games). Writers type what sounds right and the compiler rejects it. Its designer calls it "natural-language-esque", not a natural-language parser |
+| **Plain English Programming** (Osmosian Order) | Self-hosting compiler written in its own English, emitting native x86 code. Only a tiny core vocabulary (articles, prepositions, "is"); everything else is user-defined | Windows-only, little tooling, hardly used |
+| **Linguine** (arXiv, 2025) | Controlled English with formal semantics, Hindley-Milner type inference, and pronoun tracking ("it") | Research prototype; emits Python, so it isn't fast yet |
+
+**Lessons for HUCO**
+
+1. **Controlled language, not free language.** Use a fixed set of sentence patterns with formal meaning. This is what Linguine, Inform 7 and the CNL research all conclude.
+2. **The real problem is code that looks right and fails.** Code that reads well but won't parse is worse than symbols, because the error is hidden. So **error messages and the editor are the product**: "I didn't understand `add the price to total`. Did you mean `add price to total`?"
+3. **No implicit type conversion** (AppleScript's trap). Text never silently turns into a number.
+4. **A small core vocabulary plus user-defined phrases** (the Plain English idea). The compiler knows about 60 keywords. Libraries define new phrases such as `to send an email to someone with subject ...`.
+5. **General purpose from day one**, unlike Inform 7. Files, networking, data structures, concurrency.
+6. **A formal grammar and a self-host target.** Plain English proves a compiler can be written in its own English language.
+
+## 3. Design principles
+
+1. **One way to say each thing.** Synonyms make the language harder to learn, not easier. The formatter rewrites accepted variants to the canonical form.
+2. **Reads aloud correctly.** If you read a line aloud, a non-programmer should know what it does.
+3. **Exact.** Every sentence has exactly one meaning, and the grammar is LL/PEG-parseable with no ambiguity.
+4. **Types are inferred and always static.** The user writes `set count to 0`; the compiler knows it is an `Integer`.
+5. **Fast by default.** Native code, value semantics, no garbage-collector pauses.
+6. **Errors teach.** Every error says what it expected and suggests a fix.
+7. **Indentation sets blocks** (like Python), and a sentence ends at the end of the line or at a full stop.
+
+## 4. A first look at the syntax (draft)
+
+*Superseded by the Phase 0 spec in [../spec/](../spec/README.md), which is authoritative. The sample below has been updated to match it.*
+
+```huco
+-- Variables
+set name to "Ada".
+set age to 36.
+set prices to a list of 4.99, 12.50 and 3.00.
+
+-- Conditions
+if age is at least 18:
+    say "Welcome, " followed by name.
+otherwise:
+    say "Sorry, too young.".
+
+-- Loops
+for each price in prices:
+    add price to total.
+
+repeat 10 times:
+    say "hello".
+
+while the count is less than 100:
+    add 1 to count.
+
+-- Functions: a "phrase" whose parameters are written inside the sentence
+to greet someone (a Text):
+    say "Hello, " followed by someone.
+
+to find the average of numbers (a list of Decimal), giving a Decimal:
+    return the sum of numbers divided by the length of numbers.
+
+greet "world".
+set avg to the average of prices.
+
+-- Records (types)
+a Person has:
+    a name (Text)
+    an age (Integer)
+
+set bob to a new Person with name "Bob" and age 41.
+say the name of bob.
+
+-- Errors
+try:
+    set data to the contents of file "notes.txt".
+if it fails with problem:
+    say "Could not read: " followed by problem.
+```
+
+Notes on the grammar:
+
+- **Fillers** (`the`, `a`, `an`) are optional and ignored, so `the count` and `count` are the same name.
+- **Phrase functions** (from Plain English and Inform 7): `to find the average of numbers ...` defines the call pattern `the average of X`. The parser matches calls against the phrase signatures in scope. This is the main thing that keeps HUCO from feeling like COBOL.
+- **Operators as words:** `plus`, `minus`, `times`, `divided by`, `is`, `is not`, `is at least`, `is more than`. The symbols `+ - * /` are also accepted in arithmetic so maths stays readable. The formatter keeps whichever form the file already uses.
+- **`it`**: reserved. Using it for "the result of the last statement" (as in Linguine) is deferred; in the Phase 0 spec it appears only in `if it fails`.
+
+## 5. How HUCO gets fast
+
+English costs nothing once parsing is done. What makes a language slow is **dynamic typing, boxing every value, garbage-collector pauses, and interpretation**. HUCO avoids all four:
+
+| Decision | Why it matters |
+|---|---|
+| Static types with full inference (Hindley-Milner plus records) | No runtime type checks. Integers live in registers |
+| Compile to native code | Speed close to C and Rust |
+| **Two backends**: Cranelift for debug builds, LLVM for release builds | Cranelift compiles roughly 10x faster than LLVM (good for a fast edit-run loop); LLVM produces the fastest code |
+| Memory: reference counting with compile-time elision (as in Swift, Koka/Perceus, Lobster), plus value types | Memory is freed predictably with no GC pauses, and the user never thinks about ownership. A Rust-style borrow checker would ruin the "plain English" promise |
+| Fast built-in collections (`list`, `map`, `set`, `text`) written in the runtime | Common operations stay quick |
+| Concurrency: `do these at the same time:` blocks on a work-stealing thread pool | Uses multiple cores without exposing threads |
+| C interop (`use the C function ...`) | Instant access to existing libraries |
+
+Measured backend trade-offs for reference: Zig's self-hosted x86 backend compiles 5 to 20 times faster than LLVM but produces code 1.5 to 3 times slower. Wasmtime's Cranelift output was within about 10% of LLVM on CoreMark while compiling about 10 times faster. In a 2024 query-compilation study (CGO), Cranelift matched unoptimized LLVM on runtime. This is why Cranelift is the right choice for debug builds and LLVM for release builds.
+
+**Compile speed** (a language people actually use must compile quickly): a hand-written lexer and parser, a parallel per-file front end, incremental compilation keyed on a hash of each file, and Cranelift in debug builds. Target: under 1 second to rebuild a 10,000-line project after a one-line change.
+
+## 6. Compiler architecture
+
+```
+ .huco source
+     │
+ [Lexer]  words, numbers, quoted text, indentation → tokens
+     │
+ [Phrase table]  collect every "to ..." definition (pass 1, all files)
+     │
+ [Parser]  hand-written recursive descent / Pratt
+     │       matches sentences against core grammar + phrase table
+     │       → AST, with "did you mean" recovery on failure
+     │
+ [Name resolution + type inference]  HM + records + generics
+     │
+ [HIR → MIR]  a simple SSA-like IR; RC insertion + elision, inlining
+     │
+     ├──► Cranelift  →  debug binary (fast compile)
+     └──► LLVM       →  release binary (fast code)
+                      (later: WASM target for the browser playground)
+```
+
+**Language to write the compiler in: Rust.** It has mature crates for every stage: `logos` (lexer), `cranelift`, `inkwell` (LLVM bindings), `salsa` (incremental computation, as used by rust-analyzer), `tower-lsp` (editor server) and `ariadne` / `miette` (good error output). Self-hosting HUCO in HUCO is a long-term goal, not version 1.
+
+**Tooling ships with the language, not after it:**
+
+- `huco run / build / test / fmt` in one CLI (modelled on `cargo` and `go`)
+- **A language server (LSP) from the start.** Autocomplete that offers phrase signatures is what makes English syntax usable: type `the average` and the editor offers `the average of <list of Decimal>`.
+- A formatter that rewrites to canonical English
+- An online playground (WASM)
+
+**AI's role:** none inside the compiler. Compilation must be deterministic and fast. An *optional* editor feature can turn a loose English sentence into valid HUCO and show it to the user for approval. This is a good adoption feature but it lives outside the language.
+
+## 7. Roadmap
+
+| Phase | Scope | Done when |
+|---|---|---|
+| **0. Spec** (2 to 3 weeks) | Grammar (EBNF/PEG), core vocabulary, type rules, 30 example programs | Every example has exactly one parse, checked on paper |
+| **1. Interpreter prototype** | Lexer, parser and tree-walking interpreter in Rust | The examples run; error messages are tested on real users |
+| **2. Types** | HM inference, records, lists and maps, phrase functions | Type errors are explained in English |
+| **3. Native code** | MIR, then Cranelift; runtime with RC and collections | Benchmarks (fib, n-body, binary-trees) within 2x of C in debug |
+| **4. LLVM release backend** | Optimizations, RC elision | Within about 1.2x of C on the benchmarks |
+| **5. Tooling** | LSP, formatter, package manager, standard library (files, HTTP, JSON) | Someone can build a small web service in HUCO |
+| **6. Self-host / ecosystem** | Compiler partly in HUCO, C interop, concurrency | — |
+
+Phase 1 is deliberately an interpreter. It is the cheapest way to find out whether the *syntax* works before spending effort on code generation.
+
+## 8. Main risks
+
+1. **Grammar ambiguity as phrases pile up.** User phrases can clash (`the sum of a and b` versus `the sum of a` followed by `and b`). Mitigation: phrases must start with a fixed word, the longest match wins, and clashes are compile-time errors caught when the phrase is defined.
+2. **Wordiness.** Long programs in English get tiring to read (COBOL's problem). Mitigation: allow symbols in arithmetic, keep the canonical forms short, and test on real programs, not snippets.
+3. **"Looks right, won't compile."** Mitigation: invest in error recovery, the LSP and suggestions. This decides whether HUCO succeeds.
+4. **Scope.** A whole language plus its tooling is years of work. Mitigation: the phases above, each producing something usable.
+5. **English only.** Phrase tables could later support other human languages (as Plain English's Spanish fork, "Español Llano", did), but not in version 1.
+
+## 9. Decisions
+
+### 9.1 Audience: both beginners and professionals (decided 2026-12-20)
+
+One language serves both, built in **layers**. Beginners never see the upper layers; professionals can use any of them in the same file. It must never split into a "kids' HUCO" and a "pro HUCO", because then beginner code couldn't grow into real projects.
+
+| Layer | Who it's for | What it adds |
+|---|---|---|
+| **1. Core** | Anyone, from the first lesson | `set`, `say`, `if`/`otherwise`, `repeat`, `for each`, lists, text, phrase functions. No types written anywhere |
+| **2. Structure** | Growing programmers | Records (`a Person has:`), modules (`use geometry`), error handling (`try` / `if it fails`), tests (`check that ...`) |
+| **3. Professional** | Experienced developers | Optional type annotations (`set count (an Integer) to 0`), generics (`a list of any Thing`), interfaces, `do these at the same time:` concurrency, C interop, packages |
+| **4. Performance** | Speed-critical code | `unchecked:` blocks, `in place` updates, inline hints, a profiler |
+
+How each design choice serves both audiences:
+
+- **Short canonical forms.** `set x to 5`, not `let the variable x be equal to 5`. Short enough that professionals aren't slowed down, plain enough for beginners.
+- **Two levels of error messages.** The default is plain English with a suggested fix. `huco build --terse` gives one-line, compiler-style messages for professionals and CI.
+- **Optional types.** Inferred by default, writable when a professional wants to document an API or pin a type down. Either way the compiled code is the same and equally fast.
+- **Symbols allowed in arithmetic.** Beginners write `price plus tax`; professionals write `price + tax`. Both compile identically, and the formatter keeps whichever style the file uses.
+- **Same speed at every layer.** A beginner's Layer 1 program compiles to the same native code as a professional's. Layer 4 is only for squeezing out the last few percent.
+- **Same tooling for everyone.** One CLI, one LSP and one package manager. The beginner playground is the same compiler running in the browser.
+
+### 9.2 The other decisions, settled to fit "both"
+
+| Question | Decision | Why |
+|---|---|---|
+| Full stops? | **Optional.** A line break ends a sentence; a full stop is allowed and kept by the formatter if the file uses it | Beginners write natural sentences; professionals skip the noise |
+| Symbol operators? | **Allowed in arithmetic and comparisons** (`+ - * / < >`), with word forms as equals | See 9.1 |
+| Memory model? | **Reference counting with compile-time elision, plus value types** | No GC pauses (professionals) and no ownership rules (beginners) |
+
+These can still change once Phase 1 user tests are done.
+
+## Sources
+
+- Linguine: A Natural-Language Programming Language — https://arxiv.org/html/2506.08396v1
+- Let's Take Esoteric Programming Languages Seriously — https://arxiv.org/pdf/2505.15327
+- Announcing Inform 7 (Grand Text Auto, 2006) — https://grandtextauto.soe.ucsc.edu/2006/04/30/announcing-inform-7/
+- Inform compiler structure — https://ganelson.github.io/inform/structure.html
+- Inform 7 v10.1.0 is now open source — https://intfiction.org/t/inform-7-v10-1-0-is-now-open-source/
+- Plain English Programming (OSDev wiki) — https://wiki.osdev.org/Plain_English_Programming
+- Osmosian Plain English code — https://github.com/Folds/osmosian
+- English-like Python thread — https://www.python.org/pipermail/python-list/2009-January/670761.html
+- Programming in plain English (Hackaday) — https://hackaday.com/2020/06/12/programming-in-plain-english
+- CNL-P: controlled natural language as APIs for human-AI interaction — https://arxiv.org/html/2508.06942v1
+- Embedded Controlled Languages — https://arxiv.org/pdf/1406.4057
+- IJCAI 2025, CNL to knowledge representation — https://www.ijcai.org/proceedings/2025/0490.pdf
+- Compile Time Analysis of Compiler Frameworks for Query Compilation (CGO 2024) — https://home.cit.tum.de/~engelke/pubs/2403-cgo.pdf
+- Cranelift vs LLVM discussion (Bytecode Alliance Zulip) — https://bytecodealliance.github.io/zulip-archive/stream/217117-cranelift/topic/Comparisons.20between.20cranelift.20and.20LLVM.3F.html
+- Cranelift in rustc (LWN) — https://lwn.net/Articles/964735
+- Rust project goal: improve cg_clif performance (2026) — https://rust-lang.github.io/rust-project-goals/2026/improve-cg_clif-performance.html
+- Benchmarking WebAssembly runtimes (Wasmer) — https://medium.com/wasmer/benchmarking-webassembly-runtimes-18497ce0d76e
+- Zig devlog 2025 — https://ziglang.org/devlog/2025/
+- Zig self-hosted backend notes — https://tamnd.github.io/brain/research/assembly/aot/03_zig_self_hosted/

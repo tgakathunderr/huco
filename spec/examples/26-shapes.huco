@@ -1,0 +1,17 @@
+-- Layer 3: choices that carry data.
+a Shape is one of:
+    a Circle with radius (Decimal)
+    a Rectangle with width (Decimal) and height (Decimal)
+
+to find area of shape (Shape), giving Decimal:
+    depending on shape:
+        Circle with radius r:
+            return 3.14159 times r times r
+        Rectangle with width w and height h:
+            return w times h
+
+set c to a new Circle with radius 1.0
+set r to a new Rectangle with width 2.0 and height 3.0
+
+for each shape in a list of c and r:
+    say "{shape} has area {area of shape}"

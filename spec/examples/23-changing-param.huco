@@ -1,0 +1,18 @@
+-- Layer 3: `changing` lets a phrase change the caller's variable.
+to double every number in numbers (changing list of Integer):
+    for each n in numbers, with position p:
+        set item p of numbers to n times 2
+
+to swap x (changing Integer) and y (changing Integer):
+    let old-x be x
+    set x to y
+    set y to old-x
+
+set scores to a list of 1, 2 and 3
+double every number in scores
+say scores                           -- list of 2, 4 and 6
+
+set left to 1
+set right to 2
+swap left and right
+say "{left} {right}"                 -- 2 1

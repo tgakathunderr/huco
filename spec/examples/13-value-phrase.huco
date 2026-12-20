@@ -1,0 +1,11 @@
+-- Layer 1: value phrases (HUCO's functions).
+to find average of numbers (list of Decimal), giving Decimal:
+    return the sum of numbers divided by the length of numbers
+
+to find area of circle with radius r (Decimal):
+    return 3.14159 times r times r
+
+set prices to a list of 4.99, 12.50 and 3.00
+say "Average price: {average of prices}"
+say "Plus delivery: {average of prices plus 2.5}"     -- (average of prices) plus 2.5
+say "Area: {area of circle with radius 2.0}"

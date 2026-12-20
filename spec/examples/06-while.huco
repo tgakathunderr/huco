@@ -1,0 +1,6 @@
+-- Layer 1: a countdown with while.
+set count to 10
+while count is more than 0:
+    say count
+    subtract 1 from count
+say "Liftoff!"

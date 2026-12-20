@@ -1,0 +1,10 @@
+-- Layer 1: statement phrases (HUCO's procedures).
+to greet someone (Text):
+    say "Hello, {someone}!"
+
+to greet someone (Text) times count (Integer):
+    repeat count times:
+        greet someone
+
+greet "world"
+greet "HUCO" times 3        -- both phrases match 3 words; the one with more fixed words wins

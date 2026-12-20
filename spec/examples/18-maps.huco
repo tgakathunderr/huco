@@ -1,0 +1,16 @@
+-- Layer 2: maps — counting words.
+set sentence to "the cat and the hat and the bat"
+set counts to an empty map from Text to Integer
+
+for each word in words of sentence:
+    if counts contains word:
+        add 1 to item word of counts
+    otherwise:
+        set item word of counts to 1
+
+for each word and count in counts:
+    say "{word}: {count}"
+
+set ages to a map of "Ada" to 36 and "Max" to 2
+say item "Ada" of ages
+say item "Zoe" of ages or else 0                 -- missing key, so 0

@@ -1,0 +1,20 @@
+-- Layer 1: working with lists.
+set fruits to a list of "apple", "banana" and "cherry"
+say fruits                              -- list of "apple", "banana" and "cherry"
+say item 1 of fruits                    -- apple
+say the last item of fruits             -- cherry
+
+add "date" to fruits
+remove "banana" from fruits
+say "There are {length of fruits} fruits."
+
+if fruits contains "apple":
+    say "We have apples."
+
+set numbers to list of 5, 3 and 8
+sort numbers
+say numbers                             -- list of 3, 5 and 8
+say "Sum: {sum of numbers}, largest: {largest in numbers}"
+
+set item 2 of numbers to 50
+say numbers                             -- list of 3, 50 and 8

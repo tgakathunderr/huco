@@ -1,0 +1,13 @@
+-- Layer 2: recursive phrases need a `giving` type.
+to find factorial of n (Integer), giving Integer:
+    if n is at most 1: return 1
+    return n times factorial of (n minus 1)
+
+to find fibonacci number n (Integer), giving Integer:
+    if n is less than 2: return n
+    return fibonacci number (n minus 1) plus fibonacci number (n minus 2)
+
+say factorial of 10                  -- 3628800
+for each i from 0 to 10:
+    write "{fibonacci number i} "
+say ""

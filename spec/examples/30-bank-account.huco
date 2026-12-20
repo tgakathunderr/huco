@@ -1,0 +1,28 @@
+-- Layer 2/3: records, maps, failures and changing slots together.
+an Account has:
+    an owner (Text)
+    a balance (Decimal), default 0.0
+
+to deposit amount (Decimal) into account (changing Account):
+    if amount is at most 0.0:
+        fail with "Deposits must be positive."
+    add amount to the balance of account
+
+to withdraw amount (Decimal) from account (changing Account):
+    if amount is more than the balance of account:
+        fail with "{owner of account} has only {balance of account}."
+    subtract amount from the balance of account
+
+set accounts to an empty map from Text to Account
+set item "ada" of accounts to a new Account with owner "Ada"
+set item "max" of accounts to a new Account with owner "Max" and balance 20.0
+
+deposit 50.0 into item "ada" of accounts
+
+try:
+    withdraw 80.0 from item "ada" of accounts
+if it fails with problem:
+    say "Refused: {problem}"
+
+for each key and account in accounts:
+    say "{owner of account}: {balance of account}"

@@ -1,0 +1,11 @@
+-- Layer 1: set creates and updates variables; let creates fixed ones.
+set name to "Sam"
+set age to 36
+let birth-year be 1990
+
+say "{name} is {age} years old."
+set age to 37
+say "Next year {name} will be {age}."
+say "{name} was born in {birth-year}."
+
+-- set birth-year to 1991    would be error E0207: birth-year was made with `let`

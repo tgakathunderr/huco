@@ -1,0 +1,12 @@
+-- Layer 1: looping over a list, with and without positions.
+set scores to a list of 72, 88, 95 and 61
+set total to 0
+
+for each score in scores:
+    add score to total
+
+say "Total: {total}"
+say "Average: {total divided by length of scores}"
+
+for each score in scores, with position p:
+    say "{p}. {score}"

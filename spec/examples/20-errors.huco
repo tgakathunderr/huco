@@ -1,0 +1,15 @@
+-- Layer 2: failing and handling failures.
+to withdraw amount (Decimal) from balance (changing Decimal):
+    if amount is more than balance:
+        fail with "Not enough money: you have {balance} but asked for {amount}."
+    subtract amount from balance
+
+set savings to 100.0
+
+try:
+    withdraw 30.0 from savings
+    withdraw 250.0 from savings
+if it fails with problem:
+    say "Could not withdraw: {problem}"
+
+say "Savings now: {savings}"        -- 70.0: the first withdrawal happened

@@ -1,0 +1,223 @@
+//! Runtime values and their text forms (spec/04-types.md §4.1, §4.7, §4.8).
+//!
+//! Lists, sets, maps, text and records sit behind `Rc`, and are changed with
+//! `Rc::make_mut`. That gives HUCO's value semantics with copy on write: copying a
+//! value is cheap, and a shared value is copied only when one sharer changes it.
+
+use std::cmp::Ordering;
+use std::rc::Rc;
+
+#[derive(Clone, Debug)]
+pub enum Value {
+    Int(i64),
+    Dec(f64),
+    Bool(bool),
+    Text(Rc<str>),
+    Nothing,
+    List(Rc<Vec<Value>>),
+    /// Unique values in insertion order.
+    Set(Rc<Vec<Value>>),
+    /// Keys and values in insertion order.
+    Map(Rc<Vec<(Value, Value)>>),
+    /// A record, or a choice option (plain or carrying fields).
+    Record(Rc<RecordValue>),
+}
+
+#[derive(Clone, Debug)]
+pub struct RecordValue {
+    /// The record type's name, or the option's name.
+    pub ty: String,
+    /// For a choice option: the choice type it belongs to.
+    pub choice: Option<String>,
+    pub fields: Vec<(String, Value)>,
+}
+
+impl RecordValue {
+    pub fn field(&self, name: &str) -> Option<&Value> {
+        self.fields.iter().find(|(n, _)| n == name).map(|(_, v)| v)
+    }
+
+    pub fn field_mut(&mut self, name: &str) -> Option<&mut Value> {
+        self.fields.iter_mut().find(|(n, _)| n == name).map(|(_, v)| v)
+    }
+}
+
+impl Value {
+    pub fn text(s: impl Into<Rc<str>>) -> Value {
+        Value::Text(s.into())
+    }
+
+    pub fn list(items: Vec<Value>) -> Value {
+        Value::List(Rc::new(items))
+    }
+
+    /// How this kind of value is named in messages.
+    pub fn describe(&self) -> String {
+        match self {
+            Value::Int(_) => "an Integer".into(),
+            Value::Dec(_) => "a Decimal".into(),
+            Value::Bool(_) => "a Boolean (true or false)".into(),
+            Value::Text(_) => "some text".into(),
+            Value::Nothing => "nothing".into(),
+            Value::List(_) => "a list".into(),
+            Value::Set(_) => "a set".into(),
+            Value::Map(_) => "a map".into(),
+            Value::Record(r) => match &r.choice {
+                Some(choice) => format!("a {choice} (`{}`)", r.ty),
+                None => format!("a {}", r.ty),
+            },
+        }
+    }
+
+    pub fn as_f64(&self) -> Option<f64> {
+        match self {
+            Value::Int(i) => Some(*i as f64),
+            Value::Dec(d) => Some(*d),
+            _ => None,
+        }
+    }
+}
+
+impl PartialEq for Value {
+    /// Structural equality (spec §4.7). An Integer equals a Decimal with the same value.
+    fn eq(&self, other: &Value) -> bool {
+        use Value::*;
+        match (self, other) {
+            (Int(a), Int(b)) => a == b,
+            (Int(_) | Dec(_), Int(_) | Dec(_)) => self.as_f64() == other.as_f64(),
+            (Bool(a), Bool(b)) => a == b,
+            (Text(a), Text(b)) => a == b,
+            (Nothing, Nothing) => true,
+            (List(a), List(b)) => a == b,
+            (Set(a), Set(b)) => a.len() == b.len() && a.iter().all(|x| b.contains(x)),
+            (Map(a), Map(b)) => {
+                a.len() == b.len() && a.iter().all(|(k, v)| b.iter().any(|(k2, v2)| k == k2 && v == v2))
+            }
+            (Record(a), Record(b)) => a.ty == b.ty && a.choice == b.choice && a.fields == b.fields,
+            _ => false,
+        }
+    }
+}
+
+/// Ordering for `is less than`, sorting, `largest in` and so on: numbers and texts only.
+pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => Some(x.cmp(y)),
+        (Value::Text(x), Value::Text(y)) => Some(x.cmp(y)),
+        _ => a.as_f64()?.partial_cmp(&b.as_f64()?),
+    }
+}
+
+/// The shortest text that reads back as the same Decimal, always with `.` or an exponent.
+pub fn format_decimal(x: f64) -> String {
+    if x.is_infinite() {
+        return if x > 0.0 { "infinity".into() } else { "-infinity".into() };
+    }
+    format!("{x:?}")
+}
+
+/// Text quoted the way HUCO source writes it.
+pub fn quote(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            '{' => out.push_str("{{"),
+            '}' => out.push_str("}}"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn join_english(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [init @ .., last] => format!("{} and {last}", init.join(", ")),
+    }
+}
+
+/// The text form used by `say`, `followed by`, interpolation and `as Text` (spec §4.8).
+pub fn text_form(v: &Value) -> String {
+    match v {
+        Value::Text(s) => s.to_string(),
+        other => nested_form(other),
+    }
+}
+
+/// The text form of a value inside a collection or record: text is quoted, and
+/// collections and records with fields are put in parentheses so they read back.
+fn nested_form(v: &Value) -> String {
+    let inner = |v: &Value| match v {
+        Value::List(xs) | Value::Set(xs) if !xs.is_empty() => format!("({})", nested_form(v)),
+        Value::Map(m) if !m.is_empty() => format!("({})", nested_form(v)),
+        Value::Record(r) if !r.fields.is_empty() => format!("({})", nested_form(v)),
+        _ => nested_form(v),
+    };
+    match v {
+        Value::Int(i) => i.to_string(),
+        Value::Dec(d) => format_decimal(*d),
+        Value::Bool(b) => b.to_string(),
+        Value::Text(s) => quote(s),
+        Value::Nothing => "nothing".into(),
+        Value::List(xs) | Value::Set(xs) => {
+            let kind = if matches!(v, Value::List(_)) { "list" } else { "set" };
+            if xs.is_empty() {
+                return format!("empty {kind}");
+            }
+            let items: Vec<String> = xs.iter().map(inner).collect();
+            format!("{kind} of {}", join_english(&items))
+        }
+        Value::Map(m) => {
+            if m.is_empty() {
+                return "empty map".into();
+            }
+            let items: Vec<String> = m.iter().map(|(k, v)| format!("{} to {}", inner(k), inner(v))).collect();
+            format!("map of {}", join_english(&items))
+        }
+        Value::Record(r) => {
+            if r.fields.is_empty() {
+                return r.ty.clone();
+            }
+            let items: Vec<String> = r.fields.iter().map(|(n, v)| format!("{n} {}", inner(v))).collect();
+            format!("{} with {}", r.ty, join_english(&items))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ints(xs: &[i64]) -> Value {
+        Value::list(xs.iter().map(|&i| Value::Int(i)).collect())
+    }
+
+    #[test]
+    fn text_forms_follow_the_spec() {
+        assert_eq!(text_form(&Value::Dec(3.0)), "3.0");
+        assert_eq!(text_form(&Value::Dec(0.1 + 0.2)), "0.30000000000000004");
+        assert_eq!(text_form(&Value::Dec(1e21)), "1e21");
+        assert_eq!(text_form(&ints(&[1, 2, 3])), "list of 1, 2 and 3");
+        assert_eq!(text_form(&ints(&[])), "empty list");
+        assert_eq!(text_form(&Value::list(vec![Value::text("Ada")])), "list of \"Ada\"");
+        assert_eq!(text_form(&Value::list(vec![ints(&[1, 2]), ints(&[3])])), "list of (list of 1 and 2) and (list of 3)");
+    }
+
+    #[test]
+    fn equality_is_structural() {
+        assert_eq!(ints(&[1, 2]), ints(&[1, 2]));
+        assert_ne!(ints(&[1, 2]), ints(&[2, 1]));
+        assert_eq!(Value::Int(2), Value::Dec(2.0));
+        let set = |xs: &[i64]| Value::Set(Rc::new(xs.iter().map(|&i| Value::Int(i)).collect()));
+        assert_eq!(set(&[1, 2]), set(&[2, 1]));
+    }
+}

@@ -1,0 +1,74 @@
+-- The core prelude (spec/05-vocabulary.md §5.4).
+-- Only the phrase headers matter to the parser; the bodies will be provided by the runtime.
+-- Inputs must not be named `a`, `an` or `the`: the lexer skips those words.
+
+-- Console
+to find answer to prompt (Text), giving Text: fail with "built in"
+
+-- Numbers
+to find quotient of x (Integer) and y (Integer), giving Integer: fail with "built in"
+to find remainder of x (Integer) and y (Integer), giving Integer: fail with "built in"
+to find absolute value of x (Integer), giving Integer: fail with "built in"
+to find absolute value of x (Decimal), giving Decimal: fail with "built in"
+to find square root of x (Decimal), giving Decimal: fail with "built in"
+to find power of x (Integer) and y (Integer), giving Integer: fail with "built in"
+to find power of x (Decimal) and y (Decimal), giving Decimal: fail with "built in"
+to find round x (Decimal), giving Integer: fail with "built in"
+to find floor of x (Decimal), giving Integer: fail with "built in"
+to find ceiling of x (Decimal), giving Integer: fail with "built in"
+to find smaller of x (any T) and y (T), giving T: fail with "built in"
+to find larger of x (any T) and y (T), giving T: fail with "built in"
+to find random number from low (Integer) to high (Integer), giving Integer: fail with "built in"
+to find random decimal, giving Decimal: fail with "built in"
+
+-- Lists, sets and maps
+to find length of items (list of any T), giving Integer: fail with "built in"
+to find length of t (Text), giving Integer: fail with "built in"
+to find length of items (set of any T), giving Integer: fail with "built in"
+to find length of m (map from any K to any V), giving Integer: fail with "built in"
+to find first item of items (list of any T), giving T: fail with "built in"
+to find last item of items (list of any T), giving T: fail with "built in"
+to find items from i (Integer) to j (Integer) of items (list of any T), giving list of T: fail with "built in"
+to find sum of numbers (list of Integer), giving Integer: fail with "built in"
+to find sum of numbers (list of Decimal), giving Decimal: fail with "built in"
+to find largest in items (list of any T), giving T: fail with "built in"
+to find smallest in items (list of any T), giving T: fail with "built in"
+to find position of x (any T) in items (list of T), giving Integer or nothing: fail with "built in"
+to find sorted copy of items (list of any T), giving list of T: fail with "built in"
+to find reversed copy of items (list of any T), giving list of T: fail with "built in"
+to sort items (changing list of any T): fail with "built in"
+to reverse items (changing list of any T): fail with "built in"
+to insert x (any T) at position p (Integer) in items (changing list of T): fail with "built in"
+to find keys of m (map from any K to any V), giving list of K: fail with "built in"
+to find values of m (map from any K to any V), giving list of V: fail with "built in"
+to decide if items (list of any T) is empty: fail with "built in"
+to decide if t (Text) is empty: fail with "built in"
+
+-- Text
+to find uppercase of t (Text), giving Text: fail with "built in"
+to find lowercase of t (Text), giving Text: fail with "built in"
+to find trimmed t (Text), giving Text: fail with "built in"
+to find words of t (Text), giving list of Text: fail with "built in"
+to find lines of t (Text), giving list of Text: fail with "built in"
+to find characters of t (Text), giving list of Text: fail with "built in"
+to find parts of t (Text) split by separator (Text), giving list of Text: fail with "built in"
+to find join parts (list of Text) with separator (Text), giving Text: fail with "built in"
+to replace every old (Text) with new-text (Text) in t (changing Text): fail with "built in"
+to decide if t (Text) starts with p (Text): fail with "built in"
+to decide if t (Text) ends with p (Text): fail with "built in"
+
+-- Files
+to find contents of file path (Text), giving Text: fail with "built in"
+to find lines of file path (Text), giving list of Text: fail with "built in"
+to save content (Text) to file path (Text): fail with "built in"
+to append content (Text) to file path (Text): fail with "built in"
+to decide if file path (Text) exists: fail with "built in"
+to delete file path (Text): fail with "built in"
+
+-- Time
+to find current time, giving Decimal: fail with "built in"
+to wait duration (Decimal) seconds: fail with "built in"
+
+-- Program
+to find command-line arguments, giving list of Text: fail with "built in"
+to end program with code n (Integer): fail with "built in"

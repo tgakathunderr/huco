@@ -1,0 +1,17 @@
+-- Layer 1/2: a complete small game.
+set secret to a random number from 1 to 100
+set guesses to 0
+say "I'm thinking of a number between 1 and 100."
+
+repeat forever:
+    set guess to the answer to "Your guess: " as Integer or else 0
+    add 1 to guesses
+    if guess is 0:
+        say "Please type a whole number."
+    otherwise if guess is secret:
+        say "Correct! You took {guesses} guesses."
+        stop
+    otherwise if guess is less than secret:
+        say "Higher."
+    otherwise:
+        say "Lower."

@@ -1,0 +1,7 @@
+-- Layer 1: reading input.
+set name to the answer to "What is your name? "
+set age to the answer to "How old are you? " as Integer
+say "Hello, {name}! Next year you will be {age plus 1}."
+
+-- If the user types "twelve", the conversion fails and the program stops
+-- with a plain-English message. Example 29 shows how to handle that.

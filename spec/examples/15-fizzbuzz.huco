@@ -1,0 +1,13 @@
+-- Layer 1: FizzBuzz.
+to decide if n (Integer) is divisible by d (Integer):
+    return remainder of n and d is 0
+
+for each n from 1 to 100:
+    if n is divisible by 15:
+        say "FizzBuzz"
+    otherwise if n is divisible by 3:
+        say "Fizz"
+    otherwise if n is divisible by 5:
+        say "Buzz"
+    otherwise:
+        say n

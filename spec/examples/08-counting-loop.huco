@@ -1,0 +1,7 @@
+-- Layer 1: counting loops (inclusive), with an optional step.
+for each n from 1 to 5:
+    say "{n} squared is {n times n}"
+
+for each n from 10 to 0 by -2:
+    write "{n} "
+say ""

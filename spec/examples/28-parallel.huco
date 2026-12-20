@@ -1,0 +1,13 @@
+-- Layer 3: running independent work at the same time.
+to find total of squares up to n (Integer), giving Integer:
+    set result to 0
+    for each i from 1 to n:
+        add i times i to result
+    return result
+
+do these at the same time:
+    set small to total of squares up to 1000
+    set medium to total of squares up to 2000
+    set large to total of squares up to 3000
+
+say small plus medium plus large

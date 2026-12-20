@@ -1,0 +1,6 @@
+-- Layer 1: repeating a fixed number of times.
+repeat 3 times:
+    say "Hip hip hooray!"
+
+set lines to 2
+repeat lines times: say "-----"

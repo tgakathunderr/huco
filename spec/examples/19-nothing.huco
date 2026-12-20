@@ -1,0 +1,16 @@
+-- Layer 2: values that may be missing.
+to find first negative in numbers (list of Integer), giving Integer or nothing:
+    for each n in numbers:
+        if n is less than 0: return n
+    return nothing
+
+set readings to a list of 4, -2, 7 and -9
+set found to first negative in readings
+
+if found is nothing:
+    say "No negative readings."
+otherwise:
+    say "First negative: {found}, doubled: {found times 2}"    -- narrowed to Integer
+
+set safe to first negative in (list of 1 and 2) or else 0
+say safe                                                     -- 0

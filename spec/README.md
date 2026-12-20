@@ -1,0 +1,51 @@
+# HUCO Language Specification — Phase 0 draft
+
+*Version 0.1, 2026-12-20. Status: draft for review. Nothing here is implemented yet.*
+
+HUCO (Human-Code) is a general-purpose, statically typed, compiled programming language whose source reads as plain English. This folder is its specification. The design rationale lives in [../research/HUCO_Research.md](../research/HUCO_Research.md); where the two differ, **this spec wins**.
+
+## Documents
+
+| File | Contents |
+|---|---|
+| [01-lexical.md](01-lexical.md) | Characters, words, numbers, text, comments, sentences, indentation |
+| [02-grammar.md](02-grammar.md) | The full grammar (EBNF), precedence and the meaning of each statement |
+| [03-phrases.md](03-phrases.md) | User-defined phrases (HUCO's functions) and how calls are matched |
+| [04-types.md](04-types.md) | Types, inference, conversions, value semantics, memory |
+| [05-vocabulary.md](05-vocabulary.md) | Reserved words and the core prelude (built-in phrases) |
+| [06-errors.md](06-errors.md) | Runtime failures and compiler diagnostics |
+| [examples/](examples/) | 30 example programs covering every construct |
+
+## Wording
+
+**must** / **must not** are requirements on the compiler or the program. **should** is a recommendation. *Layer N* says which audience layer a feature belongs to (see below). Grammar rules are written in EBNF, described in [02-grammar.md](02-grammar.md).
+
+## Layers
+
+HUCO is one language taught in four layers. Every layer compiles to the same native code at the same speed. A program may mix layers freely.
+
+| Layer | For | Features |
+|---|---|---|
+| 1. Core | Everyone | `set`, `let`, `say`, `if`, loops, lists, text, phrases |
+| 2. Structure | Growing programmers | Records, choices, maps, `nothing`, failures, files, tests, modules |
+| 3. Professional | Experienced developers | Type annotations, generic phrases, data-carrying choices, `changing` parameters, `do these at the same time` |
+| 4. Performance | Speed-critical code | *Outline only in this draft* (see 04-types.md §10) |
+
+Layers 1 and 2 are fully specified. Layer 3 is specified except for abilities (interfaces), which are sketched. Layer 4 is outlined.
+
+## Five rules the whole design follows
+
+1. **Articles are filler.** `the`, `a` and `an` are discarded by the lexer, so `the name of the person` and `name of person` are the same program.
+2. **One meaning per sentence.** Every sentence has exactly one parse. Where English could be read two ways, the grammar picks one and the compiler explains it.
+3. **Stop words.** When a rule reads `expression "to" ...`, the expression ends at the first top-level `to`. This single rule settles most English ambiguity (see 02-grammar.md §2).
+4. **No silent conversions.** Text never becomes a number by itself; Integer never becomes Decimal by itself. The one exception is whole-number literals, which take whichever number type the code needs (04-types.md §3).
+5. **Printed values read back as HUCO.** `say` on a list prints `list of 1, 2 and 3`.
+
+## Phase 0 exit criteria
+
+- [x] Grammar written for Layers 1–3
+- [x] Core vocabulary and prelude listed
+- [x] Type rules written
+- [x] 30 example programs, hand-checked for a single parse
+- [x] Machine check: the Phase 1 parser (`compiler/`) parses every example with no ambiguity (`huco check spec/examples`, plus `cargo test`)
+- [ ] Review of open questions (each document ends with its own)

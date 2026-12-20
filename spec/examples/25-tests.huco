@@ -1,0 +1,17 @@
+-- Layer 2: tests run with `huco test`.
+to find double of n (Integer), giving Integer:
+    return n times 2
+
+to decide if word (Text) is a palindrome:
+    return lowercase of word is lowercase of joined-backwards word
+
+to find joined-backwards word (Text), giving Text:
+    return join reversed copy of characters of word with ""
+
+test "double works":
+    check that double of 4 is 8
+    check that double of -3 is -6
+
+test "palindromes":
+    check that "Level" is palindrome
+    check that not ("HUCO" is palindrome)

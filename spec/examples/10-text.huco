@@ -1,0 +1,17 @@
+-- Layer 1: text.
+set first-name to "Ada"
+set last-name to "Lovelace"
+set full-name to first-name followed by " " followed by last-name
+
+say full-name
+say "Length: {length of full-name}"
+say uppercase of full-name
+
+if full-name starts with "Ada":
+    say "Hello, Ada!"
+
+if lowercase of full-name contains "love":
+    say "Found 'love' in the name."
+
+set sentence to "the quick brown fox"
+say "The sentence has {length of words of sentence} words."

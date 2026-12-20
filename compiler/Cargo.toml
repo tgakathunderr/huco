@@ -1,0 +1,12 @@
+[package]
+name = "huco"
+version = "0.1.0"
+edition = "2021"
+description = "Front end (lexer and parser) for HUCO, the Human-Code programming language"
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "huco"
+path = "src/main.rs"

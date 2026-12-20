@@ -1,0 +1,14 @@
+-- Layer 3: optional type annotations and generic phrases.
+set count (Integer) to 0
+let greeting (Text) be "hi"
+set names (list of Text) to an empty list
+
+to find last-or-default of items (list of any T) with fallback (T), giving T:
+    if length of items is 0: return fallback
+    return item (length of items) of items
+
+say last-or-default of names with "nobody"           -- nobody
+add "Ada" to names
+say last-or-default of names with "nobody"           -- Ada
+-- A list literal is greedy (it would swallow `with 0`), so wrap it in parentheses:
+say last-or-default of (list of 1, 2 and 3) with 0   -- 3

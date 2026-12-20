@@ -1,0 +1,17 @@
+-- Layer 1: predicate phrases make new conditions.
+to decide if n (Integer) is even:
+    return remainder of n and 2 is 0
+
+to decide if n (Integer) is prime:
+    if n is less than 2: return false
+    set d to 2
+    while d times d is at most n:
+        if remainder of n and d is 0: return false
+        add 1 to d
+    return true
+
+for each n from 1 to 20:
+    if n is prime:
+        say "{n} is prime"
+    otherwise if n is not even:
+        say "{n} is odd but not prime"

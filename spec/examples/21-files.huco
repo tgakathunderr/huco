@@ -1,0 +1,17 @@
+-- Layer 2: files.
+save "Shopping list\n" to file "list.txt"
+append "- milk\n" to file "list.txt"
+append "- bread\n" to file "list.txt"
+
+for each line in lines of file "list.txt":
+    say line
+
+if file "missing.txt" exists:
+    say "Surprising!"
+
+try:
+    say contents of file "missing.txt"
+if it fails with problem:
+    say "Oops: {problem}"
+
+delete file "list.txt"

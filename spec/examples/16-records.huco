@@ -1,0 +1,16 @@
+-- Layer 2: records.
+a Person has:
+    a name (Text)
+    an age (Integer), default 0
+
+set ada to a new Person with name "Ada" and age 36
+set baby to a new Person with name "Max"          -- age uses its default, 0
+
+say ada                                           -- Person with name "Ada" and age 36
+say "{the name of ada} is {the age of ada}."
+add 1 to the age of ada
+say ada's age                                     -- 37
+
+set people to a list of ada and baby
+for each person in people:
+    say "{name of person}: {age of person}"

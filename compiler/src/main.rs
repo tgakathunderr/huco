@@ -1,0 +1,233 @@
+//! The `huco` command.
+//!
+//!   huco run <file> [arguments...]             run a program
+//!   huco test <file>                           run a file's `test` blocks
+//!   huco check [--terse] <file or folder>...   report problems in HUCO files
+//!   huco parse [--terse] <file>                show the syntax tree of a file
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use huco::ast_print::Printer;
+use huco::diag::render;
+use huco::interp::{render_failure, Interpreter, Outcome, RunOptions};
+use huco::parser::{parse_source, ParseOutput};
+
+/// The interpreter recurses for nested phrase calls, so it gets a large stack.
+const INTERPRETER_STACK_BYTES: usize = 512 * 1024 * 1024;
+
+const USAGE: &str = "\
+HUCO (Human-Code) front end
+
+Usage:
+  huco run <file> [arguments...]             Run a program
+  huco test <file>                           Run the file's `test` blocks
+  huco check [--terse] <file or folder>...   Check HUCO files for problems
+  huco parse [--terse] <file>                Show how a file is understood
+  huco --version
+
+--terse prints one line per problem: file:line:col: error[CODE]: message
+Set HUCO_SEED to a number to make `random number from … to …` repeatable.";
+
+struct Options {
+    terse: bool,
+    paths: Vec<PathBuf>,
+}
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Some(command) = args.first() else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let options = Options {
+        terse: args.iter().any(|a| a == "--terse"),
+        paths: args[1..].iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect(),
+    };
+    match command.as_str() {
+        "run" | "test" => {
+            let command = command.clone();
+            let rest = args[1..].to_vec();
+            let worker = std::thread::Builder::new()
+                .stack_size(INTERPRETER_STACK_BYTES)
+                .spawn(move || if command == "run" { run(&rest) } else { test(&rest) });
+            match worker.map(|w| w.join()) {
+                Ok(Ok(code)) => code,
+                _ => {
+                    eprintln!("The interpreter stopped unexpectedly.");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        "check" => check(&options),
+        "parse" => parse(&options),
+        "--version" | "-V" => {
+            println!("huco {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
+        "--help" | "-h" | "help" => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        other => {
+            eprintln!("Unknown command `{other}`.\n\n{USAGE}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// All `.huco` files under the given paths, in a stable order.
+fn collect_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let mut files = Vec::new();
+    for path in paths {
+        if path.is_dir() {
+            let entries = std::fs::read_dir(path).map_err(|e| format!("Can't read folder {}: {e}", path.display()))?;
+            let mut children: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
+            children.sort();
+            let nested: Vec<PathBuf> =
+                children.into_iter().filter(|c| c.is_dir() || c.extension().is_some_and(|x| x == "huco")).collect();
+            files.extend(collect_files(&nested)?);
+        } else if path.exists() {
+            files.push(path.clone());
+        } else {
+            return Err(format!("There is no file or folder called {}.", path.display()));
+        }
+    }
+    Ok(files)
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("Can't read {}: {e}", path.display()))
+}
+
+fn check(options: &Options) -> ExitCode {
+    if options.paths.is_empty() {
+        eprintln!("Tell me which files or folders to check.\n\n{USAGE}");
+        return ExitCode::from(2);
+    }
+    let files = match collect_files(&options.paths) {
+        Ok(files) => files,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let (mut errors, mut warnings) = (0, 0);
+    for file in &files {
+        let src = match read(file) {
+            Ok(src) => src,
+            Err(msg) => {
+                eprintln!("{msg}");
+                errors += 1;
+                continue;
+            }
+        };
+        let output = parse_source(&src);
+        for d in &output.diagnostics {
+            eprintln!("{}", render(d, &file.display().to_string(), &src, options.terse));
+            if d.is_warning() { warnings += 1 } else { errors += 1 }
+        }
+    }
+    let plural = |n: usize, word: &str| format!("{n} {word}{}", if n == 1 { "" } else { "s" });
+    println!(
+        "Checked {}: {}, {}.",
+        plural(files.len(), "file"),
+        plural(errors, "error"),
+        plural(warnings, "warning")
+    );
+    if errors > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn parse(options: &Options) -> ExitCode {
+    let [file] = options.paths.as_slice() else {
+        eprintln!("`huco parse` takes exactly one file.\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    let src = match read(file) {
+        Ok(src) => src,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let output = parse_source(&src);
+    print!("{}", Printer::new(&output.tables).program(&output.program));
+    for d in &output.diagnostics {
+        eprintln!("{}", render(d, &file.display().to_string(), &src, options.terse));
+    }
+    if output.diagnostics.iter().any(|d| !d.is_warning()) { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+/// Reads and parses a file for running. Prints problems and returns `None` if there are any.
+fn load(file: &Path) -> Option<(String, ParseOutput)> {
+    let src = match read(file) {
+        Ok(src) => src,
+        Err(msg) => {
+            eprintln!("{msg}");
+            return None;
+        }
+    };
+    let output = parse_source(&src);
+    let errors: Vec<_> = output.diagnostics.iter().filter(|d| !d.is_warning()).collect();
+    for d in &output.diagnostics {
+        eprintln!("{}", render(d, &file.display().to_string(), &src, false));
+    }
+    if !errors.is_empty() {
+        eprintln!("The program has problems, so it was not run.");
+        return None;
+    }
+    Some((src, output))
+}
+
+fn seed_from_env() -> Option<u64> {
+    std::env::var("HUCO_SEED").ok().and_then(|s| s.trim().parse().ok())
+}
+
+fn run(args: &[String]) -> ExitCode {
+    let Some(file) = args.first().map(PathBuf::from) else {
+        eprintln!("Tell me which file to run.\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    let Some((src, output)) = load(&file) else { return ExitCode::FAILURE };
+    let options = RunOptions { args: args[1..].to_vec(), seed: seed_from_env() };
+    let (stdout, stdin) = (std::io::stdout(), std::io::stdin());
+    let (mut out, mut input) = (stdout.lock(), stdin.lock());
+    let mut interp = Interpreter::new(&output.program, &output.tables, &src, &mut out, &mut input, options);
+    match interp.run(&output.program) {
+        Outcome::Finished => ExitCode::SUCCESS,
+        Outcome::Exit(code) => ExitCode::from(u8::try_from(code).unwrap_or(1)),
+        Outcome::Failed(f) => {
+            eprintln!("{}", render_failure(&f, &file.display().to_string(), &src));
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn test(args: &[String]) -> ExitCode {
+    let [file] = args else {
+        eprintln!("`huco test` takes exactly one file.\n\n{USAGE}");
+        return ExitCode::from(2);
+    };
+    let file = PathBuf::from(file);
+    let Some((src, output)) = load(&file) else { return ExitCode::FAILURE };
+    let options = RunOptions { args: Vec::new(), seed: seed_from_env() };
+    let (stdout, stdin) = (std::io::stdout(), std::io::stdin());
+    let (mut out, mut input) = (stdout.lock(), stdin.lock());
+    let results = {
+        let mut interp = Interpreter::new(&output.program, &output.tables, &src, &mut out, &mut input, options);
+        interp.run_tests(&output.program)
+    };
+    let failed = results.iter().filter(|(_, f)| f.is_some()).count();
+    for (name, failure) in &results {
+        match failure {
+            None => println!("PASS  {name}"),
+            Some(f) => println!("FAIL  {name}\n{}", indent(&render_failure(f, &file.display().to_string(), &src))),
+        }
+    }
+    println!("{} passed, {failed} failed.", results.len() - failed);
+    if failed > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+fn indent(text: &str) -> String {
+    text.lines().map(|l| format!("      {l}")).collect::<Vec<_>>().join("\n")
+}

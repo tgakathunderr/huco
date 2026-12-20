@@ -1,0 +1,14 @@
+-- Layer 1: numbers, word operators and symbol operators.
+set price to 19.99
+set quantity to 3                    -- flexible literal: becomes a Decimal below
+set subtotal to price times quantity
+set tax to subtotal * 0.2            -- symbols work too
+set total to subtotal plus tax
+
+say "Subtotal: {subtotal}"
+say "Tax: {tax}"
+say "Total: {round total}"
+
+say 7 divided by 2                   -- 3.5: `divided by` always gives a Decimal
+say quotient of 7 and 2              -- 3
+say remainder of 7 and 2             -- 1

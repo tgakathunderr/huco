@@ -1,0 +1,13 @@
+-- Layer 2: insertion sort written in HUCO (the prelude's `sort` is faster).
+to insertion-sort numbers (changing list of Integer):
+    for each i from 2 to length of numbers:
+        set current to item i of numbers
+        set j to i minus 1
+        while j is at least 1 and item j of numbers is more than current:
+            set item (j plus 1) of numbers to item j of numbers
+            subtract 1 from j
+        set item (j plus 1) of numbers to current
+
+set data to a list of 31, 4, 15, 9, 26 and 5
+insertion-sort data
+say data                             -- list of 4, 5, 9, 15, 26 and 31
