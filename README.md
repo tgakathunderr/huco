@@ -2,6 +2,8 @@
 
 HUCO is a general-purpose programming language written in plain English. It is statically typed and compiles to native code, so it is meant to be both easy to read and fast.
 
+> **Alpha.** This is HUCO 1.0.0-alpha.1, its first public release. The language may still change between releases, and parts are tested on one platform only (see the [changelog](CHANGELOG.md#known-limitations)). Please try it and [report](https://github.com/tgakathunderr/huco/issues) what breaks or reads badly.
+
 ```huco
 -- FizzBuzz
 to decide if n (Integer) is divisible by d (Integer):
@@ -51,16 +53,33 @@ Every layer compiles to the same native code, and a program may mix layers freel
 
 ## Getting started
 
-HUCO's compiler is written in Rust. With a Rust toolchain installed:
+Download the archive for your system from the [latest release](https://github.com/tgakathunderr/huco/releases) and unpack it somewhere on your `PATH`:
+
+| System | Archive |
+|---|---|
+| Windows (x64) | `huco-1.0.0-alpha.1-x86_64-pc-windows-msvc.zip` |
+| Linux (x64) | `huco-1.0.0-alpha.1-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS (Apple silicon) | `huco-1.0.0-alpha.1-aarch64-apple-darwin.tar.gz` |
+
+Each holds `huco` and HUCO's runtime library, which `huco build` needs; keep the two together. Then write `hello.huco`:
+
+```huco
+say "Hello, world!"
+```
+
+and run it:
+
+```powershell
+huco run hello.huco
+```
+
+Or start a project with `huco new hello`. To use `huco lsp` in VS Code, install a generic language-server client extension and set its command to `huco lsp` for `.huco` files.
+
+To build HUCO yourself, install [Rust](https://rustup.rs), then:
 
 ```powershell
 cd compiler
 cargo build --release
-```
-
-Then run a program:
-
-```powershell
 .\target\release\huco run ..\spec\examples\15-fizzbuzz.huco
 ```
 
@@ -225,3 +244,7 @@ It runs the same way interpreted, with `--native`, and built with `huco build`; 
 | [`examples/`](examples/) | Larger programs: the to-do web service |
 
 The compiler's tests run with `cargo test` in `compiler/`. They cover parsing, type errors, the interpreter, native code matching the interpreter on edge cases, built programs matching native runs (skipped where clang is missing), GPU kernels, the web service answering real requests, the formatter, the language server and packages.
+
+## License
+
+HUCO is licensed under either of the [MIT license](LICENSE-MIT) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option. Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). To report a security problem, see [SECURITY.md](SECURITY.md).

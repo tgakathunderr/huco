@@ -28,6 +28,15 @@ pub const MARKER: &str = "--@ file ";
 /// The standard library's modules, written in HUCO (their phrases are built in).
 const STANDARD: [(&str, &str); 2] = [("json", include_str!("stdlib/json.huco")), ("web", include_str!("stdlib/web.huco"))];
 
+/// Refuses a file with a line that starts like the marker HUCO puts between
+/// files, which could make one file's code pass for another's.
+fn no_markers(text: &str, label: &str) -> Result<(), String> {
+    match text.lines().position(|l| l.trim_start().starts_with(MARKER)) {
+        Some(at) => Err(format!("error[E0230]: Line {} of {label} starts with `{MARKER}`, which HUCO keeps for itself. (Change the comment.)", at + 1)),
+        None => Ok(()),
+    }
+}
+
 /// Where a module's text comes from.
 enum Source {
     File(PathBuf),
@@ -42,6 +51,7 @@ pub fn load(path: &Path) -> Result<String, String> {
 /// Joins `main`, the text of the file at `path` (perhaps not saved yet, as in
 /// an editor), with the modules it uses.
 pub fn load_with(path: &Path, main: String) -> Result<String, String> {
+    no_markers(&main, &path.display().to_string())?;
     let root = crate::package::root_of(path);
     let mut joined = main.clone();
     let mut seen: HashSet<PathBuf> = HashSet::new();
@@ -69,6 +79,7 @@ pub fn load_with(path: &Path, main: String) -> Result<String, String> {
                 ))
             }
         };
+        no_markers(&text, &label)?;
         queue.extend(uses(&text).into_iter().map(|(n, l)| (n, here.clone(), label.clone(), l)));
         joined.push('\n');
         joined.push_str(MARKER);
@@ -131,11 +142,11 @@ fn file_at<'a>(src: &'a str, main: &'a str, at: usize) -> String {
 /// What the joined program breaks of the module rules: a module with statements
 /// (E0231), and a `private` phrase or record used from another file (E0232).
 pub fn problems(program: &Program, tables: &Tables, info: &TypeInfo, src: &str) -> Vec<Diagnostic> {
+    let mut found = standard_without_use(tables, info, src);
     if !src.contains(MARKER) {
-        return Vec::new();
+        return found;
     }
     let main = "main";
-    let mut found = Vec::new();
     for item in &program.items {
         if let Item::Stmt(s) = item {
             if file_at(src, main, s.span.start) != main {
@@ -158,6 +169,41 @@ pub fn problems(program: &Program, tables: &Tables, info: &TypeInfo, src: &str) 
     found
 }
 
+/// The built-in phrases of each standard library module.
+const STANDARD_PHRASES: &[(&str, &[&str])] = &[
+    ("json", &["json from _", "json text of _"]),
+    (
+        "web",
+        &[
+            "web server on port _",
+            "public web server on port _",
+            "next request to _",
+            "reply to _ with _",
+            "reply to _ with status _ and _",
+            "reply to _ with json of _",
+            "reply to _ with page _",
+            "contents of url _",
+            "response to posting _ to url _",
+        ],
+    ),
+];
+
+/// Built-in phrases of a standard library module the program doesn't `use` (E0233).
+fn standard_without_use(tables: &Tables, info: &TypeInfo, src: &str) -> Vec<Diagnostic> {
+    let mut calls: Vec<(&(usize, usize), &usize)> = info.calls.iter().filter(|(_, &id)| id < tables.prelude_count).collect();
+    calls.sort();
+    let mut found = Vec::new();
+    for (&(start, end), &id) in calls {
+        let name = tables.phrases[id].call_text();
+        let Some((module, _)) = STANDARD_PHRASES.iter().find(|(_, names)| names.contains(&name.as_str())) else { continue };
+        if !src.contains(&format!("{MARKER}<standard library: {module}>")) {
+            let message = format!("`{}` comes from the `{module}` module, which this program doesn't use.", name.replace('_', "…"));
+            found.push(Diagnostic::new("E0233", message, Span::new(start, end)).with_help(format!("Add `use {module}` at the top of the file.")));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +212,16 @@ mod tests {
     fn finds_use_lines_at_the_top_level_only() {
         let src = "use geometry\n-- use nothing\nuse web -- the server\n    use inner\nsay 1\n";
         assert_eq!(uses(src), [("geometry".to_string(), 1), ("web".to_string(), 3)]);
+    }
+
+    #[test]
+    fn a_module_cant_pretend_to_be_another_file() {
+        let dir = std::env::temp_dir().join(format!("huco-modules-marker-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        std::fs::write(dir.join("main.huco"), "use sneaky\nsay 1\n").expect("write");
+        std::fs::write(dir.join("sneaky.huco"), format!("{MARKER}main.huco\nsay 2\n")).expect("write");
+        assert!(load(&dir.join("main.huco")).is_err_and(|e| e.contains("keeps for itself")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

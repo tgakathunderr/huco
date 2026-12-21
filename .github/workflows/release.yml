@@ -1,0 +1,87 @@
+# Pushing a tag such as v1.0.0-alpha.1 builds HUCO for Windows, Linux and macOS,
+# tests each build, and publishes the archives as a GitHub release (marked as a
+# pre-release when the version has a "-", as alphas and betas do).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe: huco.exe
+            runtime: huco_rt.lib
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            exe: huco
+            runtime: libhuco_rt.a
+          - os: macos-14
+            target: aarch64-apple-darwin
+            exe: huco
+            runtime: libhuco_rt.a
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The tag matches the version in Cargo.toml
+        run: |
+          version=$(grep -m1 '^version' compiler/Cargo.toml | cut -d '"' -f2)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but Cargo.toml says $version"; exit 1; }
+      - name: Build
+        working-directory: compiler
+        run: cargo build --release --locked
+      - name: Test
+        working-directory: compiler
+        run: cargo test --release --locked
+      - name: Package
+        run: |
+          name="huco-${GITHUB_REF_NAME#v}-${{ matrix.target }}"
+          mkdir "$name"
+          cp "compiler/target/release/${{ matrix.exe }}" "compiler/target/release/${{ matrix.runtime }}" "$name/"
+          cp README.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$name/"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            tar czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: huco-*.*z*
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # This version's section of the changelog becomes the release notes.
+          awk -v v="$version" '/^## /{on = index($0, "## " v) == 1; next} on' CHANGELOG.md > notes.md
+          prerelease=""
+          case "$version" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" dist/* --title "HUCO $version" --notes-file notes.md $prerelease

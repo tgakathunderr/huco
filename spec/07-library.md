@@ -18,7 +18,7 @@ a Json is one of:
 
 | Phrase | Kind | Meaning |
 |---|---|---|
-| `json from t (Text)` | value → Json | reads JSON text; fails with the place it went wrong if it isn't JSON. Objects keep their members' order. |
+| `json from t (Text)` | value → Json | reads JSON text of up to 4 MiB; fails with the place it went wrong if it isn't JSON. Objects keep their members' order. |
 | `json text of x (any T)` | value → Text | writes any value as compact JSON (below) |
 | `member name (Text) of j (Json)` | value → Json | a member of an object; `JsonNull` if `j` has no such member or isn't an object |
 | `text of json j (Json)` | value → Text | fails unless `j` is text |
@@ -43,7 +43,7 @@ Taking JSON apart is ordinary HUCO: `depending on j:` with `JsonObject with memb
 
 ## 7.2 `use web`
 
-A small HTTP/1.1 server and client. The server answers one request at a time; each reply closes its connection.
+A small HTTP/1.1 server and client. The program takes requests one at a time, in the order they arrive; the server reads them in the background, so a slow client holds up nobody else. Each reply closes its connection. Using these phrases, or the `json` ones, without `use web` (or `use json`) is error E0233.
 
 ```
 a WebServer has:
@@ -65,13 +65,13 @@ a Request has:
 | `public web server on port p (Integer)` | value → WebServer | listens on every network the computer is on |
 | `next request to s (WebServer)` | value → Request | waits for the next request |
 | `reply to r (Request) with t (Text)` | statement | `200 OK`, plain text |
-| `reply to r (Request) with status s (Integer) and t (Text)` | statement | any status from 100 to 599, plain text |
+| `reply to r (Request) with status s (Integer) and t (Text)` | statement | any status from 200 to 599, plain text (none for 204 and 304) |
 | `reply to r (Request) with json of x (any T)` | statement | `200 OK`, `json text of x` as `application/json` |
 | `reply to r (Request) with page t (Text)` | statement | `200 OK`, HTML |
-| `contents of url u (Text)` | value → Text | an HTTP(S) GET; fails if the server answers with an error status |
+| `contents of url u (Text)` | value → Text | an HTTP(S) GET; fails if the server answers with an error status, or takes more than 30 seconds |
 | `response to posting t (Text) to url u (Text)` | value → Text | an HTTP(S) POST; the body is sent as JSON if it is JSON, as text otherwise |
 
-Replying to a request twice fails. Requests are read with limits: 64 KiB of headers, 16 MiB of body (sent with a `Content-Length`), and 30 seconds. A request that breaks them, or isn't HTTP/1, is answered `400 Bad Request` without reaching the program, and the server waits for the next.
+Replying to a request twice fails. Requests are read with limits: 64 KiB of headers, 16 MiB of body (sent with a `Content-Length`), and 30 seconds for the whole request. A request that breaks them, or isn't HTTP/1, is answered `400 Bad Request` without reaching the program. A request left without a reply for two minutes is closed; when 1024 are waiting for replies, new ones are answered `503 Service Unavailable`. A request's path and query are decoded, so they may contain `..` or `/`: a program that serves files must check them itself.
 
 A whole service, with its to-do list in a module of its own, is in [`examples/todo-service/`](../examples/todo-service/).
 
@@ -96,7 +96,7 @@ charts = { git = "https://example.com/charts.git", rev = "v1.2" }
 | `huco add NAME --git URL [--rev REV]` | adds a package from a git repository, at a branch, tag or commit |
 | `huco fetch` | clones or updates the git packages into `.huco/packages/`, and records the exact commits in `huco.lock` |
 
-Package names use letters, digits, `-` and `_`, and must be a HUCO name to be used with `use`. A package's entry file is `NAME.huco` or `main.huco`. `huco fetch` runs `git`, which must be installed; once a package is in `huco.lock`, `huco fetch` checks out the commit recorded there (until its URL changes), so every checkout of a project builds the same code. `.huco/` is for fetched code only; `huco new` puts it in `.gitignore`.
+Package names use letters, digits, `-` and `_`, and must be a HUCO name to be used with `use`. Git packages come only from `https://`, `ssh://`, `git://` or `user@host:path` addresses, and git runs with hooks and file-system monitors turned off. Path packages may be anywhere, so only fetch and build projects you trust, as with any language's packages. A package's entry file is `NAME.huco` or `main.huco`. `huco fetch` runs `git`, which must be installed; once a package is in `huco.lock`, `huco fetch` checks out the commit recorded there (until its URL changes), so every checkout of a project builds the same code. `.huco/` is for fetched code only; `huco new` puts it in `.gitignore`.
 
 ## 7.4 `huco format`
 

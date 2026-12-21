@@ -1,8 +1,15 @@
 [package]
 name = "huco"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 edition = "2021"
-description = "Front end (lexer and parser) for HUCO, the Human-Code programming language"
+description = "HUCO (Human-Code), a programming language written in plain English: compiler, interpreter and tools"
+readme = "../README.md"
+keywords = ["language", "compiler", "english", "gpu"]
+categories = ["compilers", "development-tools"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tgakathunderr/huco"
+homepage = "https://github.com/tgakathunderr/huco"
+authors = ["UnikAI Lab and the HUCO contributors"]
 
 [workspace]
 members = [".", "rtlib"]

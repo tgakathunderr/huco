@@ -1,7 +1,12 @@
 [package]
 name = "huco-rt"
-version = "0.1.0"
+version = "1.0.0-alpha.1"
 edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tgakathunderr/huco"
+homepage = "https://github.com/tgakathunderr/huco"
+authors = ["UnikAI Lab and the HUCO contributors"]
 description = "HUCO's runtime as a static library, linked into programs `huco build` makes"
 
 [lib]

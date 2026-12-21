@@ -1,6 +1,6 @@
-# HUCO Language Specification — Phase 0 draft
+# HUCO Language Specification
 
-*Version 0.1, 2026-12-20. Status: draft for review. Nothing here is implemented yet.*
+*For HUCO 1.0.0-alpha.1, 2026-12-21. Implemented by the `huco` command in [../compiler/](../compiler/); while HUCO is in alpha, this may still change. Open questions are listed at the end of each chapter.*
 
 HUCO (Human-Code) is a general-purpose, statically typed, compiled programming language whose source reads as plain English. This folder is its specification. The design rationale lives in [../research/HUCO_Research.md](../research/HUCO_Research.md); where the two differ, **this spec wins**.
 

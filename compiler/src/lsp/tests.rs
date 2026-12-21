@@ -73,3 +73,13 @@ fn file_uris_become_paths_and_back() {
     assert_eq!(analysis::uri_of(&path).as_deref(), Some("file:///c:/Users/a%20b/x.huco"));
     assert_eq!(analysis::path_of("file:///home/x.huco"), Some(std::path::PathBuf::from("/home/x.huco")));
 }
+
+#[test]
+fn a_message_without_a_length_is_skipped() {
+    let input = format!("Bogus: 1\r\n\r\n{}", frame(&json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} })));
+    let mut output = Vec::new();
+    serve(input.as_bytes(), &mut output).expect("serves");
+    assert!(String::from_utf8_lossy(&output).contains("hoverProvider"));
+    assert_eq!(analysis::path_of("file://otherhost/x.huco"), None);
+    assert_eq!(analysis::path_of("file://localhost/home/x.huco"), Some(std::path::PathBuf::from("/home/x.huco")));
+}

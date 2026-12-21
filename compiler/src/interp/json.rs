@@ -15,8 +15,15 @@ pub(crate) fn phrases(name: &str, a: &[Value]) -> Option<Result<Value, String>> 
     }
 }
 
+/// The longest JSON text `json from` reads. Each JSON value becomes a record,
+/// many times the size of its text, so a limit keeps a request from using up memory.
+const MAX_JSON: usize = 4 * 1024 * 1024;
+
 /// Reads JSON text as a `Json` value.
 pub fn parse(text: &str) -> Result<Value, String> {
+    if text.len() > MAX_JSON {
+        return Err(format!("This JSON text is {} bytes long; `json from` reads at most {MAX_JSON}.", text.len()));
+    }
     let parsed: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("This is not valid JSON: {e}."))?;
     Ok(convert(parsed))
 }

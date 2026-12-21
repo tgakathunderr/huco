@@ -8,7 +8,10 @@
 mod analysis;
 
 use std::collections::HashMap;
-use std::io::{BufRead, Write};
+use std::io::{BufRead, Read, Write};
+
+const MAX_HEADER_LINE: u64 = 8 * 1024;
+const MAX_MESSAGE: usize = 64 * 1024 * 1024;
 
 use serde_json::{json, Value as Json};
 
@@ -36,10 +39,11 @@ struct Server<W: Write> {
 fn read_message(input: &mut impl BufRead) -> std::io::Result<Option<Json>> {
     let mut length = None;
     loop {
-        let mut line = String::new();
-        if input.read_line(&mut line)? == 0 {
+        let mut line = Vec::new();
+        if input.by_ref().take(MAX_HEADER_LINE).read_until(b'\n', &mut line)? == 0 {
             return Ok(None);
         }
+        let line = String::from_utf8_lossy(&line);
         let line = line.trim_end();
         if line.is_empty() {
             break;
@@ -48,8 +52,10 @@ fn read_message(input: &mut impl BufRead) -> std::io::Result<Option<Json>> {
             length = v.trim().parse::<usize>().ok();
         }
     }
-    let Some(length) = length.filter(|&n| n <= 64 * 1024 * 1024) else {
-        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "a message without a usable Content-Length"));
+    // A message whose length can't be used is skipped: what follows is read as
+    // the next message's headers.
+    let Some(length) = length.filter(|&n| n <= MAX_MESSAGE) else {
+        return Ok(Some(Json::Null));
     };
     let mut body = vec![0; length];
     input.read_exact(&mut body)?;
@@ -108,7 +114,8 @@ impl<W: Write> Server<W> {
     }
 
     fn update(&mut self, uri: String, text: String) -> std::io::Result<()> {
-        let doc = Document::new(&uri, text);
+        // A bug in the analysis must not take the editor's server down with it.
+        let doc = std::panic::catch_unwind(|| Document::new(&uri, text.clone())).unwrap_or_else(|_| Document::new(&uri, String::new()));
         let diagnostics = doc.diagnostics();
         self.docs.insert(uri.clone(), doc);
         self.send(&json!({ "jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": { "uri": uri, "diagnostics": diagnostics } }))

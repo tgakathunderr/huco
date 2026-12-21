@@ -16,6 +16,10 @@ const WINDOWS_LIBS: &[&str] =
 /// loop runs instead of when the program starts, which they would slow down.
 const WINDOWS_DELAYED: &[&str] = &["setupapi.dll", "oleaut32.dll", "gdi32.dll", "opengl32.dll", "d3d12.dll", "dxgi.dll"];
 
+/// What the runtime library needs on macOS: Metal for GPU loops, and the
+/// system's security and network settings for the web client.
+const MACOS_FRAMEWORKS: &[&str] = &["Metal", "QuartzCore", "CoreGraphics", "Foundation", "CoreFoundation", "Security", "SystemConfiguration"];
+
 /// clang: `HUCO_CLANG`, else on the PATH, else where the LLVM installer puts it.
 fn clang() -> PathBuf {
     if let Some(path) = std::env::var_os("HUCO_CLANG") {
@@ -53,6 +57,8 @@ pub(super) fn link(ir: &str, out: &Path) -> Result<(), String> {
     if cfg!(windows) {
         cmd.arg("-fms-runtime-lib=dll").args(WINDOWS_LIBS.iter().map(|l| format!("-l{}", l.trim_end_matches(".lib"))));
         cmd.arg("-ldelayimp").args(WINDOWS_DELAYED.iter().map(|d| format!("-Wl,/DELAYLOAD:{d}")));
+    } else if cfg!(target_os = "macos") {
+        cmd.args(["-lpthread", "-lm", "-liconv"]).args(MACOS_FRAMEWORKS.iter().flat_map(|f| ["-framework", f]));
     } else {
         cmd.args(["-lpthread", "-ldl", "-lm"]);
     }

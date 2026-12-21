@@ -149,7 +149,7 @@ pub fn command(name: &str, args: &[String]) -> Result<Vec<String>, String> {
         "add" => {
             let package = args.first().filter(|a| !a.starts_with("--")).ok_or("say which package to add: `huco add NAME --path FOLDER`")?;
             let dependency = match (flag("--path"), flag("--git")) {
-                (Some(path), None) => Dependency::Path(path),
+                (Some(path), None) => Dependency::Path(path.replace('\\', "/")),
                 (None, Some(url)) => Dependency::Git { url, rev: flag("--rev") },
                 _ => return Err("give either `--path FOLDER` or `--git URL`".into()),
             };
@@ -178,6 +178,13 @@ pub fn new_project(parent: &Path, name: &str) -> Result<PathBuf, String> {
 /// `huco add NAME --path FOLDER` or `--git URL [--rev REV]`.
 pub fn add(root: &Path, name: &str, dependency: Dependency) -> Result<(), String> {
     check_name(name)?;
+    let values = match &dependency {
+        Dependency::Path(p) => vec![p.as_str()],
+        Dependency::Git { url, rev } => std::iter::once(url.as_str()).chain(rev.as_deref()).collect(),
+    };
+    if let Some(bad) = values.iter().find(|v| v.is_empty() || v.contains('"') || v.contains('\\') || v.chars().any(char::is_control)) {
+        return Err(format!("`{bad}` can't go in {MANIFEST}: leave out quotes, backslashes and line breaks (write folders with `/`)"));
+    }
     let mut manifest = read_manifest(root)?;
     manifest.dependencies.insert(name.to_string(), dependency);
     std::fs::write(root.join(MANIFEST), write_manifest(&manifest)).map_err(|e| e.to_string())
@@ -226,9 +233,26 @@ fn read_lock(root: &Path) -> BTreeMap<String, (String, String)> {
 
 /// Clones `url` into `dir` (or fetches, if it is there), checks out `rev`, and
 /// gives the commit checked out. Runs `git` directly, never through a shell.
+/// Whether `url` is a git address HUCO fetches from: `https://`, `ssh://`,
+/// `git://` or `user@host:path`, with no spaces or control characters.
+fn is_git_address(url: &str) -> bool {
+    let scp_like = url.split_once(':').is_some_and(|(host, _)| host.contains('@') && !host.contains('/'));
+    let allowed = ["https://", "ssh://", "git://"].iter().any(|p| url.starts_with(p)) || scp_like;
+    allowed && !url.starts_with('-') && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+}
+
 fn clone_at(url: &str, dir: &Path, rev: Option<&str>) -> Result<String, String> {
-    if url.starts_with('-') || rev.is_some_and(|r| r.starts_with('-')) {
-        return Err(format!("`{url}` is not a git address"));
+    if !is_git_address(url) {
+        return Err(format!("`{url}` is not a git address HUCO fetches from: use https://, ssh://, git:// or user@host:path"));
+    }
+    if rev.is_some_and(|r| r.starts_with('-') || r.chars().any(|c| c.is_whitespace() || c.is_control())) {
+        return Err(format!("`{}` is not a branch, tag or commit", rev.unwrap_or_default()));
+    }
+    // A package folder that came from elsewhere (an archive of the project, say)
+    // may hold a repository set up to run commands: only reuse one that HUCO
+    // could have made, cloned from this address.
+    if dir.join(".git").is_dir() && git(dir, &["config", "--get", "remote.origin.url"]).map(|u| u.trim().to_string()).ok().as_deref() != Some(url) {
+        std::fs::remove_dir_all(dir).map_err(|e| format!("could not replace {}: {e}", dir.display()))?;
     }
     if dir.join(".git").is_dir() {
         git(dir, &["fetch", "--quiet", "origin"])?;
@@ -246,7 +270,16 @@ fn clone_at(url: &str, dir: &Path, rev: Option<&str>) -> Result<String, String> 
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git").args(args).current_dir(dir).output().map_err(|e| format!("could not run git: {e}"))?;
+    // Settings in a fetched repository must not run anything.
+    let safe = ["-c", "core.fsmonitor=", "-c", "core.hooksPath=", "-c", "protocol.file.allow=never", "-c", "protocol.ext.allow=never"];
+    let out = Command::new("git")
+        .args(safe)
+        .args(args)
+        .current_dir(dir)
+        .env("GIT_ALLOW_PROTOCOL", "https:ssh:git")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
@@ -257,6 +290,16 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_network_git_addresses_are_fetched() {
+        for ok in ["https://github.com/a/b.git", "ssh://git@host/x", "git://host/x", "git@github.com:a/b.git"] {
+            assert!(is_git_address(ok), "{ok}");
+        }
+        for bad in ["--upload-pack=touch x", "file:///etc", "/home/me/repo", "../repo", "C:/repo", "ext::sh -c x", "https://a b", "https://a\nb"] {
+            assert!(!is_git_address(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn reads_and_writes_manifests() {

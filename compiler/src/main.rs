@@ -70,13 +70,7 @@ fn main() -> ExitCode {
         "build" => build(&args[1..]),
         "parse" => parse(&options),
         "format" => format(&options, args.iter().any(|a| a == "--check")),
-        "lsp" => match huco::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock()) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(e) => {
-                eprintln!("huco lsp: {e}");
-                ExitCode::FAILURE
-            }
-        },
+        "lsp" => language_server(),
         "new" | "add" | "fetch" => package(command, &args[1..]),
         "--version" | "-V" => {
             println!("huco {}", env!("CARGO_PKG_VERSION"));
@@ -100,6 +94,25 @@ fn on_big_stack(is_run: bool, rest: Vec<String>) -> ExitCode {
         Ok(Ok(code)) => code,
         _ => {
             eprintln!("The interpreter stopped unexpectedly.");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `huco lsp`, on a thread with the interpreter's large stack: deeply nested code
+/// in an editor must not overflow it.
+fn language_server() -> ExitCode {
+    let worker = std::thread::Builder::new()
+        .stack_size(INTERPRETER_STACK_BYTES)
+        .spawn(|| huco::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock()));
+    match worker.map(|w| w.join()) {
+        Ok(Ok(Ok(()))) => ExitCode::SUCCESS,
+        Ok(Ok(Err(e))) => {
+            eprintln!("huco lsp: {e}");
+            ExitCode::FAILURE
+        }
+        _ => {
+            eprintln!("huco lsp stopped unexpectedly.");
             ExitCode::FAILURE
         }
     }
