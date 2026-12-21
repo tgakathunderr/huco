@@ -55,6 +55,27 @@ fn report(message: &str) {
     }
 }
 
+/// Error scopes for every kind of error. A driver that refuses a kernel reports
+/// an internal error (Metal does, for one), not a validation error.
+struct Scopes([wgpu::ErrorScopeGuard; 3]);
+
+impl Scopes {
+    fn push(device: &wgpu::Device) -> Self {
+        use wgpu::ErrorFilter::{Internal, OutOfMemory, Validation};
+        Scopes([Validation, Internal, OutOfMemory].map(|f| device.push_error_scope(f)))
+    }
+
+    /// Pops the scopes, innermost first; gives the first error any of them caught.
+    fn pop(self) -> Option<wgpu::Error> {
+        let mut first = None;
+        for guard in self.0.into_iter().rev() {
+            let caught = pollster::block_on(guard.pop());
+            first = first.or(caught);
+        }
+        first
+    }
+}
+
 fn gpu() -> Option<&'static Gpu> {
     GPU.get_or_init(open).as_ref()
 }
@@ -79,6 +100,9 @@ fn open() -> Option<Gpu> {
         ..Default::default()
     };
     let (device, queue) = pollster::block_on(adapter.request_device(&descriptor)).ok()?;
+    // wgpu's own handler panics. Every call is inside `Scopes`, so this is a
+    // backstop: an error that gets past them is reported, not fatal.
+    device.on_uncaptured_error(std::sync::Arc::new(|error: wgpu::Error| report(&format!("the GPU reported: {error}"))));
     let info = adapter.get_info();
     Some(Gpu {
         device,
@@ -160,7 +184,7 @@ impl Gpu {
         if let Some(found) = cache.get(wgsl) {
             return found.clone();
         }
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scope = Scopes::push(&self.device);
         let module = self.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("huco loop"),
             source: wgpu::ShaderSource::Wgsl(wgsl.into()),
@@ -173,7 +197,7 @@ impl Gpu {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
-        let made = match pollster::block_on(scope.pop()) {
+        let made = match scope.pop() {
             None => Some(pipeline),
             Some(error) => {
                 report(&format!("{} refused the loop's kernel, so it ran on the CPU: {error}", self.name));
@@ -212,10 +236,10 @@ fn dispatch(gpu: &Gpu, pipeline: &wgpu::ComputePipeline, kernel: &Kernel, values
     let id = kernel_id(kernel);
     let mut kept = gpu.kept.lock().ok()?;
     let made = upload(device, &kept, id, &initial);
-    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let scope = Scopes::push(device);
     let (encoder, outs) = encode(device, pipeline, (&params, &failed), &initial, &made, (x, y))?;
     gpu.queue.submit([encoder.finish()]);
-    if let Some(error) = pollster::block_on(scope.pop()) {
+    if let Some(error) = scope.pop() {
         report(&format!("{} couldn't run the loop: {error}", gpu.name));
         kept.clear();
         return None;
