@@ -37,6 +37,7 @@ The first public release. HUCO is a general-purpose programming language written
 
 - Developed and tested on Windows. The Linux and macOS archives are built and tested by CI before each release, but have had little real use.
 - GPU loops are tested on an Intel GPU only, not yet on NVIDIA or AMD.
+- On macOS, Metal refuses some GPU loops that add up a total; those run on the CPU instead, with the same results.
 - `huco build` is within about 1.2x of C on two of the five benchmarks, and up to 2.6x on the others (see the README).
 - The web server is for small services: HTTP/1.1 only, no HTTPS (put it behind a proxy that adds HTTPS), one reply per connection.
 - No C interop yet, and no concurrency beyond `do these at the same time`.
