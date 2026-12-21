@@ -8,7 +8,6 @@ keywords = ["language", "compiler", "english", "gpu"]
 categories = ["compilers", "development-tools"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/tgakathunderr/huco"
-homepage = "https://github.com/tgakathunderr/huco"
 authors = ["UnikAI Lab and the HUCO contributors"]
 
 [workspace]

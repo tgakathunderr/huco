@@ -239,10 +239,7 @@ impl Subst {
             if info.flexible && info.settled_at.is_some() {
                 return info.settled_at;
             }
-            match &info.ty {
-                Some(next) => t = next.clone(),
-                None => return None,
-            }
+            t = info.ty.clone()?;
         }
         None
     }

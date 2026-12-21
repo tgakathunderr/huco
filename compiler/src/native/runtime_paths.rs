@@ -62,11 +62,11 @@ fn read(root: i64, ptr: i64, len: i64, site: i64) -> Option<Value> {
     // SAFETY: see `array`; the steps are used only during this call.
     let raw = unsafe { array(ptr, len) };
     let mut at = v(root);
-    let mut pairs = raw.chunks_exact(2);
-    for pair in pairs.by_ref() {
+    let mut pairs = raw.as_chunks::<2>().0.iter();
+    while let Some(pair) = pairs.next() {
         match step(at, pair) {
             Some(next) => at = next,
-            None => return read_slowly(at.clone(), pair, pairs, site),
+            None => return read_slowly(at.clone(), pair, pairs.map(|p| p.as_slice()), site),
         }
     }
     Some(at.clone())
@@ -135,7 +135,7 @@ fn fast_step(at: &Value, pair: &[i64]) -> Option<Fast> {
 pub(super) fn walk_mut<'a>(root: &'a mut Value, raw: &[i64], create: bool) -> Result<&'a mut Value, String> {
     let mut slot = root;
     let last = (raw.len() / 2).saturating_sub(1);
-    for (i, pair) in raw.chunks_exact(2).enumerate() {
+    for (i, pair) in raw.as_chunks::<2>().0.iter().enumerate() {
         slot = match fast_step(slot, pair) {
             Some(Fast::Item(index)) => match slot {
                 Value::List(xs) => &mut Rc::make_mut(xs)[index],

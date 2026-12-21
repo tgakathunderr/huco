@@ -42,14 +42,14 @@ fn tag(value: &Value) -> u8 {
 /// reporting a failure.
 fn find<'a>(root: i64, raw: &[i64], site: i64) -> Option<&'a Value> {
     let mut at = v(root);
-    let mut pairs = raw.chunks_exact(2);
+    let mut pairs = raw.as_chunks::<2>().0.iter();
     while let Some(pair) = pairs.next() {
         match step(at, pair) {
             Some(next) => at = next,
             None => {
                 // The slow way reports what is missing; anything else it finds is
                 // not a record this code can point into.
-                if read_slowly(at.clone(), pair, pairs, site).is_some() {
+                if read_slowly(at.clone(), pair, pairs.map(|p| p.as_slice()), site).is_some() {
                     fail("This path needs a record held in a list or a record.".into(), site);
                 }
                 return None;

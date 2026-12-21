@@ -302,7 +302,7 @@ fn settle(
                 results.push((b.input, b.part, bytes));
                 continue;
             }
-            Some(bytes).filter(|_| ran)
+            ran.then_some(bytes)
         } else {
             Some(b.bytes)
         };

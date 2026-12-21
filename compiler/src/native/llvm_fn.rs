@@ -271,10 +271,12 @@ impl<'a> FnEmit<'a> {
         let index = self.shared.rt.index.get(name).copied().unwrap_or(0);
         let len = self.shared.rt.len;
         let fp = self.val(&format!("load ptr, ptr getelementptr inbounds ([{len} x ptr], ptr @rt, i64 0, i64 {index})"));
-        let args: Vec<String> = args.iter().map(|(t, v)| format!("{t} {v}")).collect();
+        // 8-bit values are widened by the caller, as the platforms' C ABIs ask
+        // (see `rt_param` in codegen.rs).
+        let args: Vec<String> = args.iter().map(|(t, v)| if *t == "i8" { format!("i8 zeroext {v}") } else { format!("{t} {v}") }).collect();
         let args = args.join(", ");
         match ret {
-            Some(t) => Some(self.val(&format!("call {t} {fp}({args})"))),
+            Some(t) => Some(self.val(&format!("call {} {fp}({args})", if t == "i8" { "zeroext i8" } else { t }))),
             None => {
                 self.line(&format!("call void {fp}({args})"));
                 None

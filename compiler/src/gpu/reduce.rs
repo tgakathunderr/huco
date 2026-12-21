@@ -160,7 +160,7 @@ pub fn fold(op: ReduceOp, elem: Elem, start: &Value, bufs: &[Vec<u8>]) -> Option
     if op == ReduceOp::Add && per_group(elem) {
         let Value::Int(start) = start else { return None };
         let mut running = i128::from(*start);
-        for c in bufs.first()?.chunks_exact(24) {
+        for c in bufs.first()?.as_chunks::<24>().0 {
             let at = |i: usize| c.get(i * 8..i * 8 + 8).and_then(|b| b.try_into().ok()).map(i64::from_le_bytes).map(i128::from);
             let (s, hi, lo) = (at(0)?, at(1)?, at(2)?);
             if running + hi > i128::from(i64::MAX) || running + lo < i128::from(i64::MIN) {
@@ -173,7 +173,7 @@ pub fn fold(op: ReduceOp, elem: Elem, start: &Value, bufs: &[Vec<u8>]) -> Option
     let (values, flags) = (bufs.first()?, bufs.get(1)?);
     let values = super::buffers::decode(elem, values, flags.len() / 4);
     let mut current = start.clone();
-    for (x, flag) in values.into_iter().zip(flags.chunks_exact(4)) {
+    for (x, flag) in values.into_iter().zip(flags.as_chunks::<4>().0) {
         if flag.iter().all(|&b| b == 0) {
             continue;
         }

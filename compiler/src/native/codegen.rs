@@ -104,6 +104,13 @@ fn signature(jit: &JITModule, func: &Function) -> cranelift_codegen::ir::Signatu
     sig
 }
 
+/// A runtime function's parameter or result. On Linux and macOS the caller widens
+/// an 8-bit value to 32 bits, and the Rust runtime relies on it: a `false` with
+/// stray upper bits would read as `true`.
+fn rt_param(t: Type) -> AbiParam {
+    if t == I8 { AbiParam::new(t).uext() } else { AbiParam::new(t) }
+}
+
 fn declare(jit: &mut JITModule, m: &Module, runtime: &[RtFn]) -> Result<Declarations, String> {
     let mut decls = Declarations { funcs: Vec::new(), runtime: HashMap::new() };
     for (i, func) in m.functions.iter().enumerate() {
@@ -113,8 +120,8 @@ fn declare(jit: &mut JITModule, m: &Module, runtime: &[RtFn]) -> Result<Declarat
     }
     for f in runtime {
         let mut sig = jit.make_signature();
-        sig.params.extend(f.signature_params().into_iter().map(AbiParam::new));
-        sig.returns.extend(f.ret.map(AbiParam::new));
+        sig.params.extend(f.signature_params().into_iter().map(rt_param));
+        sig.returns.extend(f.ret.map(rt_param));
         let id = jit.declare_function(f.name, Linkage::Import, &sig).map_err(|e| e.to_string())?;
         decls.runtime.insert(f.name, id);
     }
