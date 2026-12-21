@@ -89,7 +89,7 @@ impl FnLower<'_, '_> {
             for &e in exprs {
                 values.push(self.value(e)?);
             }
-            if values.iter().all(|(_, t)| matches!(t, MTy::Int | MTy::Dec)) {
+            if values.iter().all(|(_, t)| matches!(t, MTy::Int | MTy::Dec | MTy::Single)) {
                 if let Some(result) = self.number_phrase(name, &values, span) {
                     return Ok(Some(result));
                 }
@@ -131,8 +131,37 @@ impl FnLower<'_, '_> {
         returns.then_some((v, MTy::Val))
     }
 
+    /// Number phrases on Singles: worked out on Decimals and rounded, which gives
+    /// the exact Single result, as in the interpreter.
+    fn single_phrase(&mut self, name: &str, a: &[(Operand, MTy)], span: Span) -> Option<(Operand, MTy)> {
+        if a.iter().any(|(_, t)| *t != MTy::Single) {
+            return None;
+        }
+        let x = a[0].0;
+        Some(match name {
+            "absolute value of _" => (self.assign_temp(MTy::Single, Rvalue::Unary(UnOp::AbsSingle, x)), MTy::Single),
+            "smaller of _ and _" | "larger of _ and _" => {
+                let op = if name.starts_with("smaller") { BinOp::MinSingle } else { BinOp::MaxSingle };
+                (self.assign_temp(MTy::Single, Rvalue::Binary(op, x, a[1].0)), MTy::Single)
+            }
+            "square root of _" | "power of _ and _" => {
+                let wide: Vec<(Operand, MTy)> = a.iter().map(|&(v, t)| (self.coerce(v, t, MTy::Dec), MTy::Dec)).collect();
+                let (d, _) = self.number_phrase(name, &wide, span)?;
+                (self.coerce(d, MTy::Dec, MTy::Single), MTy::Single)
+            }
+            _ => return None,
+        })
+    }
+
     /// Number phrases on machine values, with the interpreter's rules.
     fn number_phrase(&mut self, name: &str, a: &[(Operand, MTy)], span: Span) -> Option<(Operand, MTy)> {
+        if a.iter().any(|(_, t)| *t == MTy::Single) {
+            return self.single_phrase(name, a, span).or_else(|| {
+                let wide: Vec<(Operand, MTy)> = a.iter().map(|&(v, t)| (self.coerce(v, t, MTy::Dec), MTy::Dec)).collect();
+                // Only round, floor and ceiling remain: they give Integers either way.
+                matches!(name, "round _" | "floor of _" | "ceiling of _").then(|| self.number_phrase(name, &wide, span)).flatten()
+            });
+        }
         let types: Vec<MTy> = a.iter().map(|(_, t)| *t).collect();
         let all_int = types.iter().all(|t| *t == MTy::Int);
         let dec = |f: &mut Self, i: usize| f.coerce(a[i].0, a[i].1, MTy::Dec);
@@ -234,6 +263,10 @@ impl FnLower<'_, '_> {
             MTy::Dec => Rt::WriteDec,
             MTy::Bool => Rt::WriteBool,
             MTy::Val => Rt::WriteVal,
+            MTy::Single => {
+                let boxed = self.boxed(v, t);
+                return self.rt_do(Rt::WriteVal, vec![boxed], span);
+            }
         };
         self.rt_do(rt, vec![v], span);
     }

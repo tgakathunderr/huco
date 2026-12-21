@@ -17,9 +17,11 @@ mod lower_view;
 mod lower_call;
 mod lower_expr;
 mod lower_flow;
+mod lower_gpu;
 mod lower_stmt;
 pub mod mir;
 mod runtime;
+mod runtime_gpu;
 mod runtime_paths;
 mod runtime_records;
 mod runtime_values;
@@ -78,7 +80,7 @@ pub fn build(parsed: &ParseOutput, info: &TypeInfo, src: &str, file: &str, out: 
 /// Gives the runtime the program's tables and what it needs to report failures.
 fn install(module: Module, run: RunInfo) {
     let shapes = module.shapes.into_iter().map(|s| Rc::new(RecordShape { ty: s.name, choice: s.choice, fields: s.fields }));
-    let tables = runtime::Tables { texts: module.texts, types: module.types, shapes: shapes.collect() };
+    let tables = runtime::Tables { texts: module.texts, types: module.types, shapes: shapes.collect(), kernels: module.kernels };
     let program = runtime::Program {
         file: run.file.to_string(),
         src: run.src.to_string(),

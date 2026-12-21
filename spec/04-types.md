@@ -8,6 +8,7 @@ HUCO is statically typed: every value's type is known when the program is compil
 |---|---|---|
 | `Integer` | whole numbers | 64-bit signed two's complement |
 | `Decimal` | numbers with a fractional part | IEEE 754 binary64 |
+| `Single` | numbers with a fractional part, for speed (Layer 4, see below) | IEEE 754 binary32 |
 | `Boolean` | `true`, `false` | 1 byte |
 | `Text` | Unicode text | immutable UTF-8, length counted in characters (Unicode scalar values) |
 | `Nothing` | the single value `nothing` | zero-size |
@@ -18,11 +19,13 @@ HUCO is statically typed: every value's type is known when the program is compil
 
 `Decimal` is binary floating point, not decimal arithmetic: `0.1 plus 0.2` is `0.30000000000000004`. An exact decimal `Money` type is planned for the standard library.
 
+**`Single` (Layer 4)** is a 32-bit decimal: about 7 significant digits instead of about 16, in return for speed, above all on the graphics card, where many GPUs have no 64-bit decimals at all and the others are often many times slower at them. A program gets a Single only by asking for one (`x (Single)`, `as Single`); it is never chosen silently, and it can't be mixed with Integers or Decimals (§4.3). Every Single operation is rounded to 32 bits, so a Single program gives the same results in the interpreter, in native code and on the graphics card. Its text form is the shortest that reads back as the same Single: `0.1 as Single` shows `0.1`, `(0.1 as Single) as Decimal` shows `0.10000000149011612`.
+
 ## 4.2 Type syntax
 
 ```
 type      = base_type [ "or" "nothing" ] ;
-base_type = "Integer" | "Decimal" | "Boolean" | "Text" | "Nothing"
+base_type = "Integer" | "Decimal" | "Single" | "Boolean" | "Text" | "Nothing"
           | TYPE_NAME [ "of" type { "and" type } ]       (* user types, with type arguments *)
           | "list" "of" type
           | "set" "of" type
@@ -35,8 +38,8 @@ base_type = "Integer" | "Decimal" | "Boolean" | "Text" | "Nothing"
 
 ## 4.3 Number literals
 
-- A literal with a `.` or exponent (`3.0`, `1e6`) is a `Decimal`.
-- A **whole-number literal** (`3`, `0xFF`) is *flexible*: its type is `Integer` unless the code around it needs a `Decimal`, in which case it is that Decimal. This is decided during inference, not at runtime, and costs nothing.
+- A literal with a `.` or exponent (`3.0`, `1e6`) is a `Decimal`, unless the code around it needs a `Single`, in which case it is that Single (rounded to 32 bits).
+- A **whole-number literal** (`3`, `0xFF`) is *flexible*: its type is `Integer` unless the code around it needs a `Decimal` or a `Single`, in which case it is that number. This is decided during inference, not at runtime, and costs nothing.
 
 ```huco
 set total to 0           -- total's type is not settled yet
@@ -47,7 +50,12 @@ repeat count times: ...  -- count is an Integer
 
 If a flexible literal's variable is used both as an Integer and as a Decimal, that is a compile error which shows both uses and suggests `as Decimal`.
 
-This is the **only** implicit numeric flexibility. Two variables of type `Integer` and `Decimal` cannot be added; write `i as Decimal plus d`. (The exception is `divided by`, whose operands may be mixed because its result is always a Decimal.)
+```huco
+set zx (Single) to 0     -- the Single 0.0
+set zx to zx * zx + 0.25 -- 0.25 is a Single here
+```
+
+This is the **only** implicit numeric flexibility. Two variables of type `Integer` and `Decimal` cannot be added; write `i as Decimal plus d`. (The exception is `divided by`, whose operands may be mixed because its result is always a Decimal.) Likewise a `Single` can't be mixed with an Integer or a Decimal variable, not even in `divided by` (a Single divided by a Single is a Single); write `n as Single`.
 
 ## 4.4 Inference
 
@@ -61,13 +69,14 @@ This is the **only** implicit numeric flexibility. Two variables of type `Intege
 
 All conversions are explicit with `as`:
 
-| From | `as Integer` | `as Decimal` | `as Text` |
-|---|---|---|---|
-| Integer | — | exact up to 2⁵³ | text form |
-| Decimal | truncates toward zero; **fails** if out of range or not a number | — | text form |
-| Text | parses; **fails** if not a whole number | parses; **fails** if not a number | — |
-| Boolean | not allowed | not allowed | `"true"` / `"false"` |
-| anything else | not allowed | not allowed | text form |
+| From | `as Integer` | `as Decimal` | `as Single` | `as Text` |
+|---|---|---|---|---|
+| Integer | — | exact up to 2⁵³ | nearest Single; exact up to 2²⁴ | text form |
+| Decimal | truncates toward zero; **fails** if out of range or not a number | — | nearest Single | text form |
+| Single | truncates toward zero; **fails** if out of range or not a number | exact | — | text form |
+| Text | parses; **fails** if not a whole number | parses; **fails** if not a number | parses, then the nearest Single; **fails** if not a number | — |
+| Boolean | not allowed | not allowed | not allowed | `"true"` / `"false"` |
+| anything else | not allowed | not allowed | not allowed | text form |
 
 A conversion that can fail raises a failure (06-errors.md) that can be caught with `try`, or replaced with `or else`:
 
@@ -137,13 +146,30 @@ Every type has a text form used by `say`, `write`, `followed by`, interpolation 
 ## 4.10 Numbers at runtime
 
 - Integer `plus`, `minus`, `times` and unary `-` **fail on overflow** ("this number got too big"), in debug and release builds. Checked arithmetic costs about 1–3% on typical code.
-- Integer and Decimal division by zero **fail** ("cannot divide by zero"), as do `quotient of` and `remainder of` with a zero divisor.
+- Integer, Decimal and Single division by zero **fail** ("cannot divide by zero"), as do `quotient of` and `remainder of` with a zero divisor.
 - `remainder of a and b` has the sign of `a` (like C and Rust); `quotient of` truncates toward zero.
-- Decimal arithmetic otherwise follows IEEE 754, including infinities produced by overflow.
+- Decimal and Single arithmetic otherwise follows IEEE 754, including infinities produced by overflow (a Single overflows past about 3.4 × 10³⁸). Each Single operation, and each prelude phrase on Singles (`square root of`, `power of`, …), gives the exact result rounded to 32 bits.
 
-**Layer 4 outline (not specified yet):** an `unchecked:` block in which Integer arithmetic wraps and Decimal division by zero follows IEEE; `in place` hints; fixed-size arrays; explicit SIMD types; layout control for records; GPU tuning and a 32-bit `Single` type.
+**Layer 4 outline (not specified yet):** an `unchecked:` block in which Integer arithmetic wraps and Decimal division by zero follows IEEE; `in place` hints; fixed-size arrays; explicit SIMD types; layout control for records; GPU tuning. (The 32-bit `Single` type of Layer 4 is specified above.)
 
-**GPU loops (Layer 3, not specified yet):** `on the graphics card, for each … :` runs a loop's iterations as a GPU kernel. Its rules (independent iterations, numeric types only, failures raised when the loop ends, a CPU fallback) are outlined in research/HUCO_Research.md §5.1 and will be specified before Phase 5.
+**GPU loops (Layer 3).** `on the graphics card, ` before a `for each` loop runs its iterations at the same time on the GPU, one GPU thread each:
+
+```
+set brighter to a list of 0, 0, 0, 0
+on the graphics card, for each level in levels, with position p:
+    set item p of brighter to smaller of (level * 3) and 255
+```
+
+- The loop is `for each x in list` (with or without `, with position p`) or `for each i from a to b` (with or without `by s`). `for each … and … in` a map can't run on the GPU.
+- **Values:** Integers, Decimals, Singles and Booleans, and lists of them, made before the loop. Text, records, maps, sets, `nothing`, whole lists as values, and calls to phrases you write can't be used. Of the prelude: `length of`, `quotient of`, `remainder of`, `absolute value of`, `square root of`, `smaller of`, `larger of`, `power of` (Integers only), `round`, `floor of`, `ceiling of`, and `as Decimal` and `as Single` on numbers.
+- **Independent iterations:** an iteration may change only its own variables (made inside it with `let` or `set`) and its own item of a list made before the loop: `set item p of L to …`, where `p` is the loop's position or counter. It can't change a variable made outside it, and it can read a list it changes only at its own position. So no iteration sees another's work, and the results never depend on the order they run in.
+- **Statements:** `let`, `set`, `add`, `subtract`, `multiply`, `divide` (on Decimal and Single variables), `if`, `while`, `repeat … times`, and inner `for each … from … to` loops counted in Integers. `skip` ends the iteration (or, inside an inner loop, goes to its next round); `stop` works only inside an inner loop. `say`, `write`, `ask`, `fail`, `check`, `try`, `depending on`, `return`, `do these at the same time` and another GPU loop can't be used.
+- The checker reports anything else as **E0218**, with the reason in English, before the program runs; a program that checks always has a GPU kernel for every GPU loop.
+- **Singles** are 32-bit on the GPU too, which every GPU has, so a loop that keeps its decimals in Singles runs on GPUs without 64-bit decimals (positions and counters are still 64-bit Integers). Each product is rounded before it is used, as on the CPU (GPU compilers would otherwise fuse `a * b + c` into one step). The GPU's `divided by` and `square root of` on Decimals and Singles, and `as Single` of an Integer above 2²⁴ or of a Decimal, may differ from the CPU in the last bit, because GPUs only promise those to within 2.5 units in the last place; a loop that must match the CPU bit for bit should leave them outside the loop. Infinities and not-a-number values on the GPU are not reliable either.
+- **Numbers and failures** follow §4.10 exactly: Integer overflow, division by zero and an item position outside a list fail. When an iteration fails, none of the loop's changes are kept and the whole loop runs again on the CPU, in order, which reports the first failure with its usual message and line, so `try` and failure reports work as usual.
+- **Where it runs:** on the best GPU found (preferring one with 64-bit Integers and Decimals), through Vulkan, DirectX 12 or Metal. A loop runs on the CPU instead, as an ordinary loop with the same results, when there is no GPU, when the GPU lacks the 64-bit numbers the loop uses (many GPUs have no 64-bit Decimals, and some no 64-bit Integers), when its bounds are Decimals, or when the loop is too large for one GPU dispatch (about 4 billion iterations). `HUCO_GPU=off` always uses the CPU; `HUCO_GPU=report` says on stderr where each GPU loop ran, and why.
+- **Data movement:** the lists a loop uses are copied to the GPU when it starts, and the lists it changes are copied back when it ends.
+- **Cost:** opening the GPU takes about 0.1 to 0.3 seconds, once per run, so a GPU loop pays off only when it does a lot of work.
 
 ## 4.11 Memory model summary
 

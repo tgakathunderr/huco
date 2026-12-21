@@ -44,7 +44,7 @@ impl Body<'_, '_> {
     fn infer_expr(&mut self, e: &Expr) -> Ty {
         match &e.kind {
             ExprKind::Integer(_) => self.subst.flexible(),
-            ExprKind::Decimal(_) => Ty::Dec,
+            ExprKind::Decimal(_) => self.subst.fraction(),
             ExprKind::Bool(_) => Ty::Bool,
             ExprKind::Nothing => Ty::Nothing,
             ExprKind::Text(segs) => {
@@ -222,8 +222,12 @@ impl Body<'_, '_> {
             }
             BinOp::Div => {
                 let (lt, rt) = (self.check_expr(left), self.check_expr(right));
-                self.number_operand(&lt, left, "`divided by`");
-                self.number_operand(&rt, right, "`divided by`");
+                let ok = self.number_operand(&lt, left, "`divided by`") & self.number_operand(&rt, right, "`divided by`");
+                // Singles divide to a Single; everything else to a Decimal.
+                let single = [&lt, &rt].iter().any(|t| self.subst.resolve(t) == Ty::Single);
+                if ok && single {
+                    return self.check_arithmetic_types(&lt, &rt, left, right);
+                }
                 Ty::Dec
             }
             BinOp::Add | BinOp::Sub | BinOp::Mul => self.check_arithmetic(op, left, right),
@@ -253,22 +257,27 @@ impl Body<'_, '_> {
         if !ok {
             return Ty::Error;
         }
-        if let Err(m) = self.subst.unify(&lt, &rt, right.span) {
-            let (l, r) = (self.show(&lt), self.show(&rt));
-            if m.flexible_settled_at.is_some() {
-                let what = self.what(right);
-                self.report(m, &what, right.span);
-                return Ty::Error;
-            }
-            let (dec_side, int_side) = if l == Ty::Dec { (left, right) } else { (right, left) };
-            let (dw, iw) = (self.what(dec_side), self.what(int_side));
-            let message = format!("{} is a Decimal but {iw} is an Integer, and they can't be mixed.", capital(&dw));
-            let help = format!("Write `{} as Decimal`.", self.ck.source(int_side.span));
-            let span = if r == Ty::Dec { left.span } else { right.span };
-            self.error_help("E0202", message, span, help);
+        self.check_arithmetic_types(&lt, &rt, left, right)
+    }
+
+    /// Both sides of arithmetic must be the same kind of number (E0202): the
+    /// message says which side to convert, to the wider of the two.
+    fn check_arithmetic_types(&mut self, lt: &Ty, rt: &Ty, left: &Expr, right: &Expr) -> Ty {
+        let Err(m) = self.subst.unify(lt, rt, right.span) else { return lt.clone() };
+        let (l, r) = (self.show(lt), self.show(rt));
+        if m.flexible_settled_at.is_some() {
+            let what = self.what(right);
+            self.report(m, &what, right.span);
             return Ty::Error;
         }
-        lt
+        // Convert toward a Single if one side is a Single, else toward a Decimal.
+        let target = if l == Ty::Single || r == Ty::Single { Ty::Single } else { Ty::Dec };
+        let (kept, other, other_ty) = if l == target { (left, right, &r) } else { (right, left, &l) };
+        let (kw, ow) = (self.what(kept), self.what(other));
+        let message = format!("{} is {} but {ow} is {}, and they can't be mixed.", capital(&kw), a(&target), a(other_ty));
+        let help = format!("Write `{} as {target}`.", self.ck.source(other.span));
+        self.error_help("E0202", message, other.span, help);
+        Ty::Error
     }
 
     fn check_compare(&mut self, op: CmpOp, left: &Expr, right: &Expr) -> Ty {
@@ -290,7 +299,11 @@ impl Body<'_, '_> {
         if !fits(self, &lt, &rt) {
             let (l, r) = (self.show(&lt), self.show(&rt));
             let message = format!("These can't be compared: one side is {} and the other is {}.", a(&l), a(&r));
-            let help = if l.is_number() && r.is_number() { Some("Convert one side with `as Decimal`.") } else { None };
+            let help = match (l.is_number() && r.is_number(), l == Ty::Single || r == Ty::Single) {
+                (true, true) => Some("Convert one side with `as Single`."),
+                (true, false) => Some("Convert one side with `as Decimal`."),
+                _ => None,
+            };
             match help {
                 Some(h) => self.error_help("E0202", message, right.span, h),
                 None => self.error("E0202", message, right.span),
@@ -299,7 +312,7 @@ impl Body<'_, '_> {
         }
         if !matches!(op, CmpOp::Eq | CmpOp::Ne) {
             let t = self.subst.resolve(&lt);
-            if !matches!(t, Ty::Int | Ty::Dec | Ty::Text | Ty::Var(_) | Ty::Param(_) | Ty::Error) {
+            if !matches!(t, Ty::Int | Ty::Dec | Ty::Single | Ty::Text | Ty::Var(_) | Ty::Param(_) | Ty::Error) {
                 let message = format!("Only numbers and text can be put in order, but this is {}.", a(&self.show(&t)));
                 self.error("E0202", message, left.span);
             }
@@ -336,10 +349,10 @@ impl Body<'_, '_> {
         let from = self.subst.resolve(&from);
         let allowed = match (&target, &from) {
             (_, Ty::Var(_) | Ty::Error) | (Ty::Error, _) | (Ty::Text, _) => true,
-            (Ty::Int | Ty::Dec, Ty::Int | Ty::Dec | Ty::Text) => true,
-            (Ty::Int | Ty::Dec, _) => false,
+            (Ty::Int | Ty::Dec | Ty::Single, Ty::Int | Ty::Dec | Ty::Single | Ty::Text) => true,
+            (Ty::Int | Ty::Dec | Ty::Single, _) => false,
             _ => {
-                let message = "Only `as Integer`, `as Decimal` and `as Text` convert values.";
+                let message = "Only `as Integer`, `as Decimal`, `as Single` and `as Text` convert values.";
                 self.error("E0202", message, e.span);
                 return Ty::Error;
             }

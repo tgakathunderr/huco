@@ -1,8 +1,10 @@
 //! Types during checking, and unification (spec/04-types.md §4.4).
 //!
-//! Inference variables are kept in a [`Subst`]. A variable has a kind: `Any`, or
+//! Inference variables are kept in a [`Subst`]. A variable has a kind: `Any`;
 //! `Number` for a flexible whole-number literal (spec §4.3), which may only become an
-//! Integer or a Decimal, and becomes an Integer if nothing decides.
+//! Integer, a Decimal or a Single, and becomes an Integer if nothing decides; or
+//! `Fraction` for a literal with a decimal point, which may only become a Decimal or
+//! a Single, and becomes a Decimal if nothing decides.
 
 use std::fmt;
 
@@ -12,6 +14,8 @@ use crate::token::Span;
 pub enum Ty {
     Int,
     Dec,
+    /// A 32-bit decimal (Layer 4), for speed, above all on the graphics card.
+    Single,
     Bool,
     Text,
     Nothing,
@@ -41,7 +45,7 @@ impl Ty {
     }
 
     pub fn is_number(&self) -> bool {
-        matches!(self, Ty::Int | Ty::Dec)
+        matches!(self, Ty::Int | Ty::Dec | Ty::Single)
     }
 }
 
@@ -54,6 +58,7 @@ impl fmt::Display for Ty {
         match self {
             Ty::Int => write!(f, "Integer"),
             Ty::Dec => write!(f, "Decimal"),
+            Ty::Single => write!(f, "Single"),
             Ty::Bool => write!(f, "Boolean"),
             Ty::Text => write!(f, "Text"),
             Ty::Nothing => write!(f, "Nothing"),
@@ -94,6 +99,28 @@ pub fn a(t: &Ty) -> String {
 pub enum Kind {
     Any,
     Number,
+    /// A number with a decimal point: a Decimal or a Single.
+    Fraction,
+}
+
+impl Kind {
+    /// The narrower of two kinds, for two variables made the same.
+    fn meet(self, other: Kind) -> Kind {
+        match (self, other) {
+            (Kind::Fraction, _) | (_, Kind::Fraction) => Kind::Fraction,
+            (Kind::Number, _) | (_, Kind::Number) => Kind::Number,
+            _ => Kind::Any,
+        }
+    }
+
+    /// Whether a variable of this kind may become this type.
+    fn allows(self, t: &Ty) -> bool {
+        match self {
+            Kind::Any => true,
+            Kind::Number => matches!(t, Ty::Int | Ty::Dec | Ty::Single | Ty::Error),
+            Kind::Fraction => matches!(t, Ty::Dec | Ty::Single | Ty::Error),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -123,6 +150,12 @@ pub struct Subst {
 impl Subst {
     pub fn fresh(&mut self, kind: Kind) -> Ty {
         self.vars.push(VarInfo { ty: None, kind, flexible: false, settled_at: None });
+        Ty::Var(self.vars.len() as u32 - 1)
+    }
+
+    /// The type of a literal with a decimal point: a Decimal unless a Single is needed.
+    pub fn fraction(&mut self) -> Ty {
+        self.vars.push(VarInfo { ty: None, kind: Kind::Fraction, flexible: true, settled_at: None });
         Ty::Var(self.vars.len() as u32 - 1)
     }
 
@@ -174,11 +207,16 @@ impl Subst {
         }
     }
 
-    /// Settles every flexible number nobody decided as an Integer (spec §4.3).
+    /// Settles every flexible number nobody decided: a whole number as an Integer,
+    /// one with a decimal point as a Decimal (spec §4.3).
     pub fn default_numbers(&mut self) {
         for info in &mut self.vars {
-            if info.ty.is_none() && info.kind == Kind::Number {
-                info.ty = Some(Ty::Int);
+            if info.ty.is_none() {
+                match info.kind {
+                    Kind::Number => info.ty = Some(Ty::Int),
+                    Kind::Fraction => info.ty = Some(Ty::Dec),
+                    Kind::Any => {}
+                }
             }
         }
     }
@@ -210,9 +248,11 @@ impl Subst {
     }
 
     fn mismatch(&self, expected: &Ty, found: &Ty) -> Mismatch {
+        let mut settled = self.clone();
+        settled.default_numbers();
         Mismatch {
-            expected: self.zonk(expected),
-            found: self.zonk(found),
+            expected: settled.zonk(expected),
+            found: settled.zonk(found),
             flexible_settled_at: self.flexible_origin(found).or_else(|| self.flexible_origin(expected)),
         }
     }
@@ -223,10 +263,8 @@ impl Subst {
             let (flexible, w_kind) = (self.vars[v as usize].flexible, self.vars[w as usize].kind);
             let w_info = &mut self.vars[w as usize];
             w_info.flexible |= flexible;
-            if kind == Kind::Number || w_kind == Kind::Number {
-                w_info.kind = Kind::Number;
-            }
-        } else if (kind == Kind::Number && !matches!(t, Ty::Int | Ty::Dec | Ty::Error)) || self.occurs(v, &t) {
+            w_info.kind = kind.meet(w_kind);
+        } else if !kind.allows(&t) || self.occurs(v, &t) {
             return false;
         }
         let info = &mut self.vars[v as usize];
@@ -269,9 +307,10 @@ impl Subst {
     /// may then only become a number).
     pub fn require_number(&mut self, t: &Ty) -> bool {
         match self.resolve(t) {
-            Ty::Int | Ty::Dec | Ty::Error => true,
+            Ty::Int | Ty::Dec | Ty::Single | Ty::Error => true,
             Ty::Var(v) => {
-                self.vars[v as usize].kind = Kind::Number;
+                let info = &mut self.vars[v as usize];
+                info.kind = info.kind.meet(Kind::Number);
                 true
             }
             _ => false,
@@ -306,6 +345,19 @@ mod tests {
         let m = s.flexible();
         s.default_numbers();
         assert_eq!(s.zonk(&m), Ty::Int);
+    }
+
+    #[test]
+    fn decimal_literals_become_decimal_or_single_only() {
+        let mut s = Subst::default();
+        let d = s.fraction();
+        assert!(s.unify(&d, &Ty::Int, AT).is_err());
+        assert!(s.unify(&Ty::Single, &d, AT).is_ok());
+        assert_eq!(s.zonk(&d), Ty::Single);
+        let (whole, frac) = (s.flexible(), s.fraction());
+        assert!(s.unify(&whole, &frac, AT).is_ok());
+        s.default_numbers();
+        assert_eq!(s.zonk(&whole), Ty::Dec);
     }
 
     #[test]

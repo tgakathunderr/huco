@@ -45,6 +45,8 @@ pub(crate) struct Tables {
     pub texts: Vec<String>,
     pub types: Vec<Type>,
     pub shapes: Vec<Rc<RecordShape>>,
+    /// The kernels of the program's GPU loops (see `crate::gpu`).
+    pub kernels: Vec<crate::gpu::Kernel>,
 }
 
 pub(crate) struct Context {

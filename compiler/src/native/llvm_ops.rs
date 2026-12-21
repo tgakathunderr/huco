@@ -38,13 +38,17 @@ impl FnEmit<'_> {
             BinOp::AddDec => self.val(&format!("fadd double {x}, {y}")),
             BinOp::SubDec => self.val(&format!("fsub double {x}, {y}")),
             BinOp::MulDec => self.val(&format!("fmul double {x}, {y}")),
+            BinOp::AddSingle => self.val(&format!("fadd float {x}, {y}")),
+            BinOp::SubSingle => self.val(&format!("fsub float {x}, {y}")),
+            BinOp::MulSingle => self.val(&format!("fmul float {x}, {y}")),
             BinOp::AddWrapInt => self.val(&format!("add i64 {x}, {y}")),
             BinOp::AddOverflowsInt => {
                 let (_, of) = self.with_overflow("sadd", x, y);
                 self.flag(&of)
             }
-            BinOp::Cmp(c, MTy::Dec) => {
-                let bit = self.val(&format!("fcmp {} double {x}, {y}", float_pred(c)));
+            BinOp::Cmp(c, t @ (MTy::Dec | MTy::Single)) => {
+                let ty = super::llvm::lt(t);
+                let bit = self.val(&format!("fcmp {} {ty} {x}, {y}", float_pred(c)));
                 self.flag(&bit)
             }
             BinOp::Cmp(c, t) => {
@@ -58,10 +62,11 @@ impl FnEmit<'_> {
                 let pick_y = self.val(&format!("icmp {pred} i64 {y}, {x}"));
                 self.val(&format!("select i1 {pick_y}, i64 {y}, i64 {x}"))
             }
-            BinOp::MinDec | BinOp::MaxDec => {
-                let pred = if op == BinOp::MinDec { "olt" } else { "ogt" };
-                let pick_y = self.val(&format!("fcmp {pred} double {y}, {x}"));
-                self.val(&format!("select i1 {pick_y}, double {y}, double {x}"))
+            BinOp::MinDec | BinOp::MaxDec | BinOp::MinSingle | BinOp::MaxSingle => {
+                let pred = if matches!(op, BinOp::MinDec | BinOp::MinSingle) { "olt" } else { "ogt" };
+                let ty = if matches!(op, BinOp::MinDec | BinOp::MaxDec) { "double" } else { "float" };
+                let pick_y = self.val(&format!("fcmp {pred} {ty} {y}, {x}"));
+                self.val(&format!("select i1 {pick_y}, {ty} {y}, {ty} {x}"))
             }
         }
     }
@@ -72,6 +77,11 @@ impl FnEmit<'_> {
             UnOp::AbsDec => self.val(&format!("call double @llvm.fabs.f64(double {x})")),
             UnOp::Not => self.val(&format!("xor i8 {x}, 1")),
             UnOp::IntToDec => self.val(&format!("sitofp i64 {x} to double")),
+            UnOp::NegSingle => self.val(&format!("fneg float {x}")),
+            UnOp::AbsSingle => self.val(&format!("call float @llvm.fabs.f32(float {x})")),
+            UnOp::IntToSingle => self.val(&format!("sitofp i64 {x} to float")),
+            UnOp::DecToSingle => self.val(&format!("fptrunc double {x} to float")),
+            UnOp::SingleToDec => self.val(&format!("fpext float {x} to double")),
         }
     }
 
@@ -117,10 +127,11 @@ impl FnEmit<'_> {
                 let inst = if op == CheckedOp::Quotient { "sdiv" } else { "srem" };
                 self.val(&format!("{inst} i64 {x}, {y}"))
             }
-            CheckedOp::DivDec => {
-                let zero = self.val(&format!("fcmp oeq double {y}, 0.0"));
+            CheckedOp::DivDec | CheckedOp::DivSingle => {
+                let ty = if op == CheckedOp::DivDec { "double" } else { "float" };
+                let zero = self.val(&format!("fcmp oeq {ty} {y}, 0.0"));
                 self.fail_if(&zero, FailKind::DivideByZero, site);
-                self.val(&format!("fdiv double {x}, {y}"))
+                self.val(&format!("fdiv {ty} {x}, {y}"))
             }
         }
     }

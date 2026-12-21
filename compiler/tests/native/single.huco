@@ -1,0 +1,68 @@
+-- Singles (32-bit decimals) give the same results in the interpreter, native code
+-- and on the graphics card: every operation is rounded to 32 bits.
+a Point has:
+    an x (Single)
+    a y (Single)
+
+let tenth be 0.1 as Single
+set x (Single) to 0.1
+say tenth * 3
+say x * x
+say 0.1 * 0.1
+set total (Single) to 0
+repeat 10 times:
+    add 0.1 to total
+say total
+say total / 3
+say square root of (2 as Single)
+say square root of 2.0
+say round (2.5 as Single)
+say (1e30 as Single) * 1e10
+let fs be a list of 1.5 as Single, 2.25 as Single
+say sum of fs
+say larger of x and 0.05
+say x is 0.1
+say x < 0.2
+for each s from (0 as Single) to 1 by 0.25:
+    say s
+say (x as Decimal)
+say "3.25" as Single
+let p be a new Point with x 1.5 and y 2.5
+say x of p + y of p
+set q to p
+set x of q to 4
+add 0.5 to y of q
+say q
+set xs to a list of 0.5 as Single, 1.5 as Single
+set item 2 of xs to 3
+say xs
+say -x
+say absolute value of (-2 as Single)
+say smaller of x and 0.05
+say power of (2 as Single) and 0.5
+say floor of (2.7 as Single)
+set h (Single) to 1
+divide h by 3
+say h
+say (16777217 as Single)
+
+-- A GPU loop in Singles needs no 64-bit decimals on the graphics card.
+set inside to a list of 0, 0, 0, 0, 0, 0, 0, 0
+let scale be 0.5 as Single
+on the graphics card, for each i from 1 to 8:
+    set cx to (i as Single) * scale - 2
+    set zx (Single) to 0
+    set zy (Single) to 0
+    set n to 0
+    while n < 50 and zx * zx + zy * zy <= 4:
+        set t to zx * zx - zy * zy + cx
+        set zy to 2 * zx * zy + 0.25
+        set zx to t
+        add 1 to n
+    set item i of inside to n
+say inside
+set roots to a list of 2 as Single, 3 as Single, 10 as Single
+on the graphics card, for each r in roots, with position p:
+    set item p of roots to square root of r + 0.5
+say roots
+say 1 / (0 as Single)

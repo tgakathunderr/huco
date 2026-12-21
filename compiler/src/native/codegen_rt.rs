@@ -12,6 +12,7 @@ use super::runtime_values as v;
 
 pub(super) const I64: Type = types::I64;
 pub(super) const F64: Type = types::F64;
+pub(super) const F32: Type = types::F32;
 pub(super) const I8: Type = types::I8;
 
 /// A runtime function and how to call it.
@@ -123,10 +124,12 @@ fn values(rt: Rt) -> RtFn {
         Rt::Text(id) => make("rt_text", vec![id.into()], spec(&[], Some(I64), false), v::rt_text as *const u8),
         Rt::BoxInt => make("rt_box_int", vec![], VAL_TO_VAL, v::rt_box_int as *const u8),
         Rt::BoxDec => make("rt_box_dec", vec![], spec(&[F64], Some(I64), false), v::rt_box_dec as *const u8),
+        Rt::BoxSingle => make("rt_box_single", vec![], spec(&[F32], Some(I64), false), v::rt_box_single as *const u8),
         Rt::BoxBool => make("rt_box_bool", vec![], spec(&[I8], Some(I64), false), v::rt_box_bool as *const u8),
         Rt::NothingVal => make("rt_nothing", vec![], spec(&[], Some(I64), false), v::rt_nothing as *const u8),
         Rt::UnboxInt => make("rt_unbox_int", vec![], VAL_TO_VAL, v::rt_unbox_int as *const u8),
         Rt::UnboxDec => make("rt_unbox_dec", vec![], spec(&[I64], Some(F64), false), v::rt_unbox_dec as *const u8),
+        Rt::UnboxSingle => make("rt_unbox_single", vec![], spec(&[I64], Some(F32), false), v::rt_unbox_single as *const u8),
         Rt::UnboxBool => make("rt_unbox_bool", vec![], VAL_TO_BOOL, v::rt_unbox_bool as *const u8),
         Rt::ToText => make("rt_to_text", vec![], VAL_TO_VAL, v::rt_to_text as *const u8),
         Rt::Concat => make("rt_concat", vec![], TWO_TO_VAL, v::rt_concat as *const u8),
@@ -170,6 +173,9 @@ fn values(rt: Rt) -> RtFn {
         Rt::Builtin(id, mask) => {
             with_array(make("rt_builtin", vec![id.into(), mask.into()], spec(&[], Some(I64), true), v::rt_builtin as *const u8))
         }
+        Rt::Gpu(id, mask) => {
+            with_array(make("rt_gpu", vec![id.into(), mask.into()], spec(&[], Some(I64), true), super::runtime_gpu::rt_gpu as *const u8))
+        }
         Rt::Iter => make("rt_iter", vec![], spec(&[I64], Some(I64), true), v::rt_iter as *const u8),
         Rt::Len => make("rt_len", vec![], VAL_TO_VAL, v::rt_len as *const u8),
         Rt::ItemAt => make("rt_item_at", vec![], TWO_TO_VAL, v::rt_item_at as *const u8),
@@ -185,7 +191,8 @@ fn path_as(t: MTy) -> RtFn {
         MTy::Int => make("rt_path_int", vec![], spec(&[I64], Some(I64), true), p::rt_path_int as *const u8),
         MTy::Dec => make("rt_path_dec", vec![], spec(&[I64], Some(F64), true), p::rt_path_dec as *const u8),
         MTy::Bool => make("rt_path_bool", vec![], spec(&[I64], Some(I8), true), p::rt_path_bool as *const u8),
-        MTy::Val => make("rt_path", vec![], spec(&[I64], Some(I64), true), p::rt_path as *const u8),
+        // Lowering reads and writes a Single boxed, never through these.
+        MTy::Val | MTy::Single => make("rt_path", vec![], spec(&[I64], Some(I64), true), p::rt_path as *const u8),
     }
 }
 
@@ -198,7 +205,8 @@ fn item_as(t: MTy) -> RtFn {
         MTy::Int => make("rt_item_int_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int_int as *const u8),
         MTy::Dec => make("rt_item_int_dec", vec![], spec(&[I64, I64], Some(F64), true), v::rt_item_int_dec as *const u8),
         MTy::Bool => make("rt_item_int_bool", vec![], spec(&[I64, I64], Some(I8), true), v::rt_item_int_bool as *const u8),
-        MTy::Val => make("rt_item_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int as *const u8),
+        // Lowering reads and writes a Single boxed, never through these.
+        MTy::Val | MTy::Single => make("rt_item_int", vec![], spec(&[I64, I64], Some(I64), true), v::rt_item_int as *const u8),
     }
 }
 
@@ -207,7 +215,8 @@ fn field_as(consts: Vec<i64>, t: MTy) -> RtFn {
         MTy::Int => make("rt_field_int", consts, spec(&[I64], Some(I64), true), v::rt_field_int as *const u8),
         MTy::Dec => make("rt_field_dec", consts, spec(&[I64], Some(F64), true), v::rt_field_dec as *const u8),
         MTy::Bool => make("rt_field_bool", consts, spec(&[I64], Some(I8), true), v::rt_field_bool as *const u8),
-        MTy::Val => make("rt_field", consts, spec(&[I64], Some(I64), true), v::rt_field as *const u8),
+        // Lowering reads and writes a Single boxed, never through these.
+        MTy::Val | MTy::Single => make("rt_field", consts, spec(&[I64], Some(I64), true), v::rt_field as *const u8),
     }
 }
 
@@ -217,7 +226,8 @@ fn update_as(op: UpdateOp, t: MTy) -> RtFn {
         MTy::Int => make("rt_update_int", consts, spec(&[I64, I64], None, true), p::rt_update_int as *const u8),
         MTy::Dec => make("rt_update_dec", consts, spec(&[I64, F64], None, true), p::rt_update_dec as *const u8),
         MTy::Bool => make("rt_update_bool", consts, spec(&[I64, I8], None, true), p::rt_update_bool as *const u8),
-        MTy::Val => make("rt_update", consts, spec(&[I64, I64], None, true), p::rt_update as *const u8),
+        // Lowering reads and writes a Single boxed, never through these.
+        MTy::Val | MTy::Single => make("rt_update", consts, spec(&[I64, I64], None, true), p::rt_update as *const u8),
     }
 }
 
@@ -254,10 +264,12 @@ pub(super) fn all() -> Vec<RtFn> {
         Rt::Text(0),
         Rt::BoxInt,
         Rt::BoxDec,
+        Rt::BoxSingle,
         Rt::BoxBool,
         Rt::NothingVal,
         Rt::UnboxInt,
         Rt::UnboxDec,
+        Rt::UnboxSingle,
         Rt::UnboxBool,
         Rt::ToText,
         Rt::Concat,
@@ -295,6 +307,7 @@ pub(super) fn all() -> Vec<RtFn> {
         Rt::UpdateAs(UpdateOp::Set, MTy::Dec),
         Rt::UpdateAs(UpdateOp::Set, MTy::Bool),
         Rt::Builtin(0, 0),
+        Rt::Gpu(0, 0),
         Rt::Iter,
         Rt::Len,
         Rt::ItemAt,

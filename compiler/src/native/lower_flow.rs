@@ -27,6 +27,7 @@ impl FnLower<'_, '_> {
             StmtKind::Depending { subject, cases, otherwise } => self.depending(subject, cases, otherwise.as_ref()),
             StmtKind::Try { body, problem, handler } => self.try_stmt(body, problem.as_ref(), handler),
             StmtKind::Parallel(block) => self.parallel(block),
+            StmtKind::OnGpu(block) => self.on_gpu(stmt, block),
             StmtKind::Check(e) => self.check(e),
             _ => unsupported("this statement", stmt.span),
         }
@@ -151,8 +152,7 @@ impl FnLower<'_, '_> {
         let end = self.expr_as(to, t)?;
         let step = match step {
             Some(s) => self.expr_as(s, t)?,
-            None if t == MTy::Int => Operand::Int(1),
-            None => Operand::Dec(1.0),
+            None => self.number_const(t, 1),
         };
         let span = from.span.to(to.span);
         if matches!(step, Operand::Local(_)) || step == Operand::Int(0) || step == Operand::Dec(0.0) {
@@ -181,6 +181,8 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Branch(over, exit, bump));
             self.switch_to(bump);
             self.emit(Inst::Assign(i, Rvalue::Binary(BinOp::AddWrapInt, Operand::Local(i), step)));
+        } else if t == MTy::Single {
+            self.emit(Inst::Assign(i, Rvalue::Binary(BinOp::AddSingle, Operand::Local(i), step)));
         } else {
             self.emit(Inst::Assign(i, Rvalue::Binary(BinOp::AddDec, Operand::Local(i), step)));
         }
@@ -190,7 +192,7 @@ impl FnLower<'_, '_> {
     }
 
     fn zero_step_check(&mut self, step: Operand, t: MTy, span: Span) {
-        let zero = if t == MTy::Int { Operand::Int(0) } else { Operand::Dec(0.0) };
+        let zero = self.number_const(t, 0);
         let is_zero = self.assign_temp(MTy::Bool, Rvalue::Binary(BinOp::Cmp(Cmp::Eq, t), step, zero));
         let (bad, ok) = (self.new_block(), self.new_block());
         self.terminate(Terminator::Branch(is_zero, bad, ok));
@@ -214,7 +216,7 @@ impl FnLower<'_, '_> {
             self.terminate(Terminator::Branch(c, inside, exit));
             return;
         }
-        let zero = if t == MTy::Int { Operand::Int(0) } else { Operand::Dec(0.0) };
+        let zero = self.number_const(t, 0);
         let positive = self.assign_temp(MTy::Bool, Rvalue::Binary(BinOp::Cmp(Cmp::Gt, t), step, zero));
         let (up_b, down_b) = (self.new_block(), self.new_block());
         self.terminate(Terminator::Branch(positive, up_b, down_b));
@@ -276,9 +278,17 @@ impl FnLower<'_, '_> {
             let (local, lt) = self.case_var(var);
             let site = self.lw.site(span);
             let rt = match lt {
-                MTy::Val => Rt::Field(id, position),
+                MTy::Val | MTy::Single => Rt::Field(id, position),
                 t => Rt::FieldAs(id, position, t),
             };
+            if lt == MTy::Single {
+                // A Single is read boxed, then unboxed.
+                let boxed = self.temp(MTy::Val);
+                self.emit(Inst::Assign(boxed, Rvalue::Runtime(rt, vec![subject], site)));
+                let v = self.coerce(Operand::Local(boxed), MTy::Val, MTy::Single);
+                self.emit(Inst::Assign(local, Rvalue::Use(v)));
+                continue;
+            }
             self.emit(Inst::Assign(local, Rvalue::Runtime(rt, vec![subject], site)));
         }
     }

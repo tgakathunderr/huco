@@ -50,6 +50,9 @@ pub struct TypeInfo {
     pub returns: HashMap<usize, Ty>,
     /// The type of each variable, by the span of the name that makes it.
     pub vars: HashMap<(usize, usize), Ty>,
+    /// For each GPU loop (by statement span): the variables from outside it that
+    /// it mentions, with their types.
+    pub gpu_outer: HashMap<(usize, usize), Vec<(String, Ty)>>,
 }
 
 impl TypeInfo {
@@ -132,6 +135,10 @@ pub fn check_program_typed(program: &Program, tables: &Tables, src: &str) -> (Ve
         }
     }
     let mut diags = ck.diags;
+    // What can't run on the graphics card, once the types are right (E0218).
+    if !diags.iter().any(|d| !d.is_warning()) && crate::gpu::has_gpu_loops(program) {
+        diags.extend(crate::gpu::kernels(program, tables, &info).1);
+    }
     diags.sort_by_key(|d| d.span.start);
     diags.dedup();
     (diags, info)
@@ -236,6 +243,7 @@ impl<'p> Checker<'p> {
         match name {
             "Integer" => return Ty::Int,
             "Decimal" => return Ty::Dec,
+            "Single" => return Ty::Single,
             "Boolean" => return Ty::Bool,
             "Text" => return Ty::Text,
             "Nothing" => return Ty::Nothing,

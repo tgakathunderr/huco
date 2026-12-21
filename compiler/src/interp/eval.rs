@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use super::ops;
 use super::place::{coerce, no_item_message, no_key_message};
-use super::value::{text_form, RecordShape, RecordValue, Value};
+use super::value::{text_form, Fields, RecordShape, RecordValue, Value};
 use super::{at, failure, Interpreter, Interrupt, R};
 use crate::ast::{BinOp, EmptyKind, Expr, ExprKind, Ident, TextSeg, Type};
 use crate::token::Span;
@@ -57,11 +57,19 @@ pub(crate) fn is_type(value: &Value, ty: &Type) -> bool {
 }
 
 impl<'p> Interpreter<'p> {
+    /// A number literal, as a Single where the checker made it one.
+    fn literal(&self, v: Value, span: Span) -> Value {
+        if self.singles.contains(&(span.start, span.end)) {
+            return Value::Single(v.as_f32().unwrap_or(f32::NAN));
+        }
+        v
+    }
+
     pub(crate) fn eval(&mut self, e: &'p Expr) -> R<Value> {
         let span = e.span;
         Ok(match &e.kind {
-            ExprKind::Integer(t) => at(parse_integer(t), span)?,
-            ExprKind::Decimal(t) => Value::Dec(t.parse().unwrap_or(f64::NAN)),
+            ExprKind::Integer(t) => self.literal(at(parse_integer(t), span)?, span),
+            ExprKind::Decimal(t) => self.literal(Value::Dec(t.parse().unwrap_or(f64::NAN)), span),
             ExprKind::Text(segs) => self.eval_text(segs)?,
             ExprKind::Bool(b) => Value::Bool(*b),
             ExprKind::Nothing => Value::Nothing,
@@ -174,7 +182,7 @@ impl<'p> Interpreter<'p> {
         match self.options.get(name) {
             Some(info) if info.fields.is_none() => {
                 let shape = RecordShape { ty: name.to_string(), choice: Some(info.choice.to_string()), fields: Vec::new() };
-                Ok(Value::Record(Rc::new(RecordValue { shape: Rc::new(shape), values: Vec::new() })))
+                Ok(Value::Record(Rc::new(RecordValue { shape: Rc::new(shape), values: Fields::new() })))
             }
             _ => Err(failure(format!("I don't know anything called `{name}`."), span)),
         }
@@ -221,7 +229,7 @@ impl<'p> Interpreter<'p> {
             values.push(value);
         }
         let shape = self.shape_of(name, choice, names);
-        Ok(Value::Record(Rc::new(RecordValue { shape, values })))
+        Ok(Value::Record(Rc::new(RecordValue { shape, values: Fields::from_vec(values) })))
     }
 }
 

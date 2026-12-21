@@ -5,17 +5,24 @@
 -- Console
 to find answer to prompt (Text), giving Text: fail with "built in"
 
--- Numbers
+-- Numbers (each Single form comes after the Decimal one, so a literal like 2.5 picks
+-- the Decimal form unless a Single is given)
 to find quotient of x (Integer) and y (Integer), giving Integer: fail with "built in"
 to find remainder of x (Integer) and y (Integer), giving Integer: fail with "built in"
 to find absolute value of x (Integer), giving Integer: fail with "built in"
 to find absolute value of x (Decimal), giving Decimal: fail with "built in"
+to find absolute value of x (Single), giving Single: fail with "built in"
 to find square root of x (Decimal), giving Decimal: fail with "built in"
+to find square root of x (Single), giving Single: fail with "built in"
 to find power of x (Integer) and y (Integer), giving Integer: fail with "built in"
 to find power of x (Decimal) and y (Decimal), giving Decimal: fail with "built in"
+to find power of x (Single) and y (Single), giving Single: fail with "built in"
 to find round x (Decimal), giving Integer: fail with "built in"
 to find floor of x (Decimal), giving Integer: fail with "built in"
 to find ceiling of x (Decimal), giving Integer: fail with "built in"
+to find round x (Single), giving Integer: fail with "built in"
+to find floor of x (Single), giving Integer: fail with "built in"
+to find ceiling of x (Single), giving Integer: fail with "built in"
 to find smaller of x (any T) and y (T), giving T: fail with "built in"
 to find larger of x (any T) and y (T), giving T: fail with "built in"
 to find random number from low (Integer) to high (Integer), giving Integer: fail with "built in"
@@ -31,6 +38,7 @@ to find last item of items (list of any T), giving T: fail with "built in"
 to find items from i (Integer) to j (Integer) of items (list of any T), giving list of T: fail with "built in"
 to find sum of numbers (list of Integer), giving Integer: fail with "built in"
 to find sum of numbers (list of Decimal), giving Decimal: fail with "built in"
+to find sum of numbers (list of Single), giving Single: fail with "built in"
 to find largest in items (list of any T), giving T: fail with "built in"
 to find smallest in items (list of any T), giving T: fail with "built in"
 to find position of x (any T) in items (list of T), giving Integer or nothing: fail with "built in"

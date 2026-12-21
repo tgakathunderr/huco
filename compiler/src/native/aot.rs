@@ -12,6 +12,10 @@ const OPT_LEVEL: &str = "-O2";
 const WINDOWS_LIBS: &[&str] =
     &["psapi.lib", "shell32.lib", "user32.lib", "advapi32.lib", "bcrypt.lib", "kernel32.lib", "ntdll.lib", "userenv.lib", "ws2_32.lib", "dbghelp.lib"];
 
+/// Libraries only GPU loops use (through `wgpu`), loaded the first time a GPU
+/// loop runs instead of when the program starts, which they would slow down.
+const WINDOWS_DELAYED: &[&str] = &["setupapi.dll", "oleaut32.dll", "gdi32.dll", "opengl32.dll", "d3d12.dll", "dxgi.dll"];
+
 /// clang: `HUCO_CLANG`, else on the PATH, else where the LLVM installer puts it.
 fn clang() -> PathBuf {
     if let Some(path) = std::env::var_os("HUCO_CLANG") {
@@ -48,6 +52,7 @@ pub(super) fn link(ir: &str, out: &Path) -> Result<(), String> {
     cmd.arg(OPT_LEVEL).arg("-w").arg(&ll).arg(&lib).arg("-o").arg(out);
     if cfg!(windows) {
         cmd.arg("-fms-runtime-lib=dll").args(WINDOWS_LIBS.iter().map(|l| format!("-l{}", l.trim_end_matches(".lib"))));
+        cmd.arg("-ldelayimp").args(WINDOWS_DELAYED.iter().map(|d| format!("-Wl,/DELAYLOAD:{d}")));
     } else {
         cmd.args(["-lpthread", "-ldl", "-lm"]);
     }

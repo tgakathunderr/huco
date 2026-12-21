@@ -1,0 +1,47 @@
+-- Loops on the graphics card. Without a GPU, or without the 64-bit numbers a
+-- loop uses, they run on the CPU; the output is the same either way.
+
+let numbers be a list of 1, 2, 3, 4, 5, 6, 7, 8
+set squares to a list of 0, 0, 0, 0, 0, 0, 0, 0
+let offset be 100
+on the graphics card, for each n in numbers, with position p:
+    set item p of squares to n * n - offset
+say squares
+
+set steps to a list of 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+on the graphics card, for each i from 1 to 10:
+    set count to 0
+    set x to i
+    while x is not 1:
+        if remainder of x and 2 is 0:
+            set x to quotient of x and 2
+        otherwise:
+            set x to 3 * x + 1
+        add 1 to count
+    set item i of steps to count
+say steps
+
+set evens to a list of false, false, false, false, false, false, false, false
+on the graphics card, for each n in numbers, with position p:
+    if n is 3:
+        skip
+    set item p of evens to remainder of n and 2 is 0 and n > 2
+say evens
+
+set sums to a list of 0, 0, 0, 0, 0, 0, 0, 0
+on the graphics card, for each n in numbers, with position p:
+    set total to 0
+    for each j from n to 1 by -1:
+        add power of j and 2 to total
+    set item p of sums to larger of total and absolute value of (0 - n)
+say sums
+
+set roots to a list of 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
+on the graphics card, for each n in numbers, with position p:
+    set item p of roots to round (square root of (n as Decimal) * 10.0) / 10
+say roots
+
+let nothing_here be empty list of Integer
+on the graphics card, for each n in nothing_here:
+    let m be n
+say "done"

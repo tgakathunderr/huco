@@ -1,0 +1,7 @@
+-- An iteration that fails on the graphics card: the loop runs again on the CPU,
+-- which reports the failure as it always does.
+let numbers be a list of 1, 2, 4611686018427387904, 3
+set doubled to a list of 0, 0, 0, 0
+on the graphics card, for each n in numbers, with position p:
+    set item p of doubled to n * 2
+say doubled

@@ -34,6 +34,7 @@ pub(crate) fn mty(t: &Ty) -> MTy {
     match t {
         Ty::Int => MTy::Int,
         Ty::Dec => MTy::Dec,
+        Ty::Single => MTy::Single,
         Ty::Bool => MTy::Bool,
         _ => MTy::Val,
     }
@@ -45,6 +46,7 @@ pub(crate) fn type_mty(t: &Type) -> MTy {
         Type::Named { name, args } if args.is_empty() => match name.as_str() {
             "Integer" => MTy::Int,
             "Decimal" => MTy::Dec,
+            "Single" => MTy::Single,
             "Boolean" => MTy::Bool,
             _ => MTy::Val,
         },
@@ -71,6 +73,8 @@ pub(crate) struct Lowerer<'p> {
     pub module: Module,
     texts: HashMap<String, u32>,
     shapes: HashMap<String, u32>,
+    /// The kernel of each GPU loop.
+    pub gpu: crate::gpu::Kernels,
 }
 
 /// Lowers a checked program to MIR. Function 0 is the main program.
@@ -87,6 +91,7 @@ pub fn lower_program(program: &Program, tables: &Tables, info: &TypeInfo, src: &
         module: Module::default(),
         texts: HashMap::new(),
         shapes: HashMap::new(),
+        gpu: crate::gpu::kernels(program, tables, info).0,
     };
     lw.register(program);
     let main: Vec<&Stmt> = program.items.iter().filter_map(|i| if let Item::Stmt(s) = i { Some(s.as_ref()) } else { None }).collect();
@@ -346,6 +351,21 @@ impl<'a, 'p> FnLower<'a, 'p> {
         self.emit(Inst::Do(Rvalue::RuntimeArray(rt, args, items, site)));
     }
 
+    /// A Single constant. There is no Single operand: the exact Decimal is rounded,
+    /// which both backends fold away.
+    pub fn single_const(&mut self, x: f32) -> Operand {
+        self.assign_temp(MTy::Single, Rvalue::Unary(UnOp::DecToSingle, Operand::Dec(f64::from(x))))
+    }
+
+    /// A number constant of a machine number type.
+    pub fn number_const(&mut self, t: MTy, x: i32) -> Operand {
+        match t {
+            MTy::Int => Operand::Int(x.into()),
+            MTy::Single => self.single_const(x as f32),
+            _ => Operand::Dec(x.into()),
+        }
+    }
+
     /// A value in another form: widened, boxed or unboxed.
     pub fn coerce(&mut self, v: Operand, from: MTy, to: MTy) -> Operand {
         let span = Span::default();
@@ -355,6 +375,17 @@ impl<'a, 'p> FnLower<'a, 'p> {
                 Operand::Int(i) => Operand::Dec(i as f64),
                 _ => self.assign_temp(MTy::Dec, Rvalue::Unary(UnOp::IntToDec, v)),
             },
+            (MTy::Int, MTy::Single) => match v {
+                Operand::Int(i) => self.single_const(i as f32),
+                _ => self.assign_temp(MTy::Single, Rvalue::Unary(UnOp::IntToSingle, v)),
+            },
+            (MTy::Dec, MTy::Single) => match v {
+                Operand::Dec(d) => self.single_const(d as f32),
+                _ => self.assign_temp(MTy::Single, Rvalue::Unary(UnOp::DecToSingle, v)),
+            },
+            (MTy::Single, MTy::Dec) => self.assign_temp(MTy::Dec, Rvalue::Unary(UnOp::SingleToDec, v)),
+            (MTy::Single, MTy::Val) => self.rt_value(Rt::BoxSingle, vec![v], MTy::Val, span),
+            (MTy::Val, MTy::Single) => self.rt_value(Rt::UnboxSingle, vec![v], MTy::Single, span),
             (MTy::Int, MTy::Val) => self.rt_value(Rt::BoxInt, vec![v], MTy::Val, span),
             (MTy::Dec, MTy::Val) => self.rt_value(Rt::BoxDec, vec![v], MTy::Val, span),
             (MTy::Bool, MTy::Val) => self.rt_value(Rt::BoxBool, vec![v], MTy::Val, span),

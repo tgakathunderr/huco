@@ -8,6 +8,7 @@ pub mod ast;
 pub mod ast_print;
 pub mod check;
 pub mod diag;
+pub mod gpu;
 pub mod interp;
 pub mod keywords;
 pub mod lexer;

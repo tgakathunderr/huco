@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn a_view_points_at_each_records_fields_and_marks_the_wrong_kinds() {
         let shape = std::rc::Rc::new(crate::interp::value::RecordShape { ty: "P".into(), choice: None, fields: vec!["x".into()] });
-        let record = |x: Value| Value::Record(std::rc::Rc::new(crate::interp::value::RecordValue { shape: shape.clone(), values: vec![x] }));
+        let record = |x: Value| Value::Record(std::rc::Rc::new(crate::interp::value::RecordValue { shape: shape.clone(), values: smallvec::smallvec![x] }));
         let list = new_val(Value::list(vec![record(Value::Dec(1.5)), record(Value::Int(3)), Value::Nothing]));
         let mut buffer = [7i64; 4];
         let written = rt_records_view(2, 1, list, buffer.as_mut_ptr() as i64, 2);

@@ -102,6 +102,10 @@ pub(crate) extern "C" fn rt_box_dec(d: f64) -> i64 {
     new_val(Value::Dec(d))
 }
 
+pub(crate) extern "C" fn rt_box_single(s: f32) -> i64 {
+    new_val(Value::Single(s))
+}
+
 pub(crate) extern "C" fn rt_box_bool(b: u8) -> i64 {
     new_val(Value::Bool(b != 0))
 }
@@ -120,6 +124,10 @@ pub(crate) extern "C" fn rt_unbox_int(p: i64) -> i64 {
 
 pub(crate) extern "C" fn rt_unbox_dec(p: i64) -> f64 {
     v(p).as_f64().unwrap_or(0.0)
+}
+
+pub(crate) extern "C" fn rt_unbox_single(p: i64) -> f32 {
+    v(p).as_f32().unwrap_or(0.0)
 }
 
 pub(crate) extern "C" fn rt_unbox_bool(p: i64) -> u8 {
@@ -186,7 +194,7 @@ pub(crate) extern "C" fn rt_make_record_raw(shape: i64, kinds: i64, ptr: i64, le
 pub(crate) extern "C" fn rt_make_record(shape: i64, ptr: i64, len: i64) -> i64 {
     let found = tables().zip(usize::try_from(shape).ok()).and_then(|(t, i)| t.shapes.get(i));
     let Some(shape) = found else { return new_val(Value::Nothing) };
-    new_val(Value::Record(Rc::new(RecordValue { shape: Rc::clone(shape), values: values(ptr, len) })))
+    new_val(Value::Record(Rc::new(RecordValue { shape: Rc::clone(shape), values: values(ptr, len).into() })))
 }
 
 // ----- questions and operators -----

@@ -87,7 +87,7 @@ impl FnLower<'_, '_> {
     fn change(&mut self, target: &Place, amount: &Expr, op: UpdateOp, span: Span) -> L<()> {
         let (v, t) = self.value(amount)?;
         if let Place::Name(id) = target {
-            if let Some((local, lt @ (MTy::Int | MTy::Dec))) = self.lookup(&id.name) {
+            if let Some((local, lt @ (MTy::Int | MTy::Dec | MTy::Single))) = self.lookup(&id.name) {
                 return self.change_number(local, lt, v, t, op, span, id);
             }
         }
@@ -104,7 +104,7 @@ impl FnLower<'_, '_> {
             UpdateOp::Add => AstOp::Add,
             UpdateOp::Subtract => AstOp::Sub,
             UpdateOp::Multiply => AstOp::Mul,
-            UpdateOp::Divide if lt == MTy::Dec => AstOp::Div,
+            UpdateOp::Divide if lt != MTy::Int => AstOp::Div,
             UpdateOp::Divide => return unsupported("dividing an Integer variable", id.span),
             _ => return unsupported("removing from a number", id.span),
         };
@@ -120,6 +120,7 @@ impl FnLower<'_, '_> {
         if path.root_ty != MTy::Val {
             return unsupported("changing part of a number", span);
         }
+        let (v, t) = if t == MTy::Single { (self.boxed(v, t), MTy::Val) } else { (v, t) };
         let rt = if t == MTy::Val { Rt::Update(op) } else { Rt::UpdateAs(op, t) };
         self.rt_array_do(rt, vec![Operand::Local(path.root), v], path.steps.clone(), span);
         Ok(())
@@ -228,6 +229,10 @@ impl FnLower<'_, '_> {
             (AstOp::Add, MTy::Int) => Rvalue::Checked(CheckedOp::AddInt, l, r, site),
             (AstOp::Sub, MTy::Int) => Rvalue::Checked(CheckedOp::SubInt, l, r, site),
             (AstOp::Mul, MTy::Int) => Rvalue::Checked(CheckedOp::MulInt, l, r, site),
+            (AstOp::Add, MTy::Single) => Rvalue::Binary(BinOp::AddSingle, l, r),
+            (AstOp::Sub, MTy::Single) => Rvalue::Binary(BinOp::SubSingle, l, r),
+            (AstOp::Mul, MTy::Single) => Rvalue::Binary(BinOp::MulSingle, l, r),
+            (_, MTy::Single) => Rvalue::Checked(CheckedOp::DivSingle, l, r, site),
             (AstOp::Add, _) => Rvalue::Binary(BinOp::AddDec, l, r),
             (AstOp::Sub, _) => Rvalue::Binary(BinOp::SubDec, l, r),
             (AstOp::Mul, _) => Rvalue::Binary(BinOp::MulDec, l, r),

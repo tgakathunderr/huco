@@ -17,6 +17,8 @@ use crate::ast::Type;
 pub enum MTy {
     Int,
     Dec,
+    /// A 32-bit decimal (`float`).
+    Single,
     Bool,
     Val,
 }
@@ -48,12 +50,17 @@ pub enum BinOp {
     AddDec,
     SubDec,
     MulDec,
+    AddSingle,
+    SubSingle,
+    MulSingle,
     /// Compare two machine values of the given type.
     Cmp(Cmp, MTy),
     MinInt,
     MaxInt,
     MinDec,
     MaxDec,
+    MinSingle,
+    MaxSingle,
     /// Integer addition known not to overflow (or whose overflow is tested separately).
     AddWrapInt,
     /// Whether an Integer addition would overflow.
@@ -82,6 +89,7 @@ pub enum CheckedOp {
     Quotient,
     Remainder,
     DivDec,
+    DivSingle,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +98,13 @@ pub enum UnOp {
     AbsDec,
     Not,
     IntToDec,
+    NegSingle,
+    AbsSingle,
+    IntToSingle,
+    /// Rounds a Decimal to the nearest Single.
+    DecToSingle,
+    /// Widens a Single to a Decimal, exactly.
+    SingleToDec,
 }
 
 /// Fixed failure messages known to the runtime.
@@ -163,10 +178,12 @@ pub enum Rt {
     Text(u32),
     BoxInt,
     BoxDec,
+    BoxSingle,
     BoxBool,
     NothingVal,
     UnboxInt,
     UnboxDec,
+    UnboxSingle,
     UnboxBool,
     ToText,
     Concat,
@@ -215,6 +232,9 @@ pub enum Rt {
     UpdateAs(UpdateOp, MTy),
     /// A prelude phrase (text id of its call pattern, mask of `changing` inputs).
     Builtin(u32, u32),
+    /// Runs a GPU loop's kernel (its index in `Module::kernels`, mask of the
+    /// inputs it changes); gives whether it ran.
+    Gpu(u32, u32),
     /// What `for each` goes through: a list of items, keys or characters.
     Iter,
     Len,
@@ -316,6 +336,8 @@ pub struct Module {
     pub shapes: Vec<Shape>,
     /// Whether the program catches failures (`try`, `or else`, parallel blocks).
     pub catches: bool,
+    /// The kernels of the program's GPU loops, in the order `Rt::Gpu` names them.
+    pub kernels: Vec<crate::gpu::Kernel>,
 }
 
 impl fmt::Display for Operand {

@@ -342,7 +342,7 @@ impl Scan<'_> {
             StmtKind::Return(e) => e.iter().for_each(|e| self.expr(e)),
             StmtKind::Stop | StmtKind::Skip => {}
             StmtKind::Call(call) => self.call(call),
-            StmtKind::Parallel(_) => self.ok = false,
+            StmtKind::Parallel(_) | StmtKind::OnGpu(_) => self.ok = false,
             _ => self.compound(stmt),
         }
     }

@@ -48,6 +48,7 @@ pub(super) fn ret_type(catching: bool, func: &Function) -> String {
 fn rt_type(t: Type) -> &'static str {
     match t {
         types::F64 => "double",
+        types::F32 => "float",
         types::I8 => "i8",
         _ => "i64",
     }
@@ -158,7 +159,7 @@ impl<'a> FnEmit<'a> {
     }
 
     fn zero(t: MTy) -> &'static str {
-        if t == MTy::Dec {
+        if matches!(t, MTy::Dec | MTy::Single) {
             "0.0"
         } else {
             "0"

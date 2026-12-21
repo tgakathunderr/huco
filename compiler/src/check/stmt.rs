@@ -82,6 +82,10 @@ impl Body<'_, '_> {
                 self.require_bool(&t, e);
             }
             StmtKind::Parallel(block) => self.check_parallel(block),
+            StmtKind::OnGpu(block) => {
+                self.note_gpu_loop(stmt);
+                block.iter().for_each(|s| self.check_stmt(s));
+            }
             StmtKind::Call(call) => {
                 self.check_call(call, None, stmt.span);
             }
@@ -189,6 +193,10 @@ impl Body<'_, '_> {
             return;
         }
         let target_expr = Expr::new(crate::ast::ExprKind::Name(id.name.clone()), id.span);
+        if self.subst.resolve(&tt) == Ty::Single {
+            self.unify_at(&Ty::Single, &vt, by);
+            return;
+        }
         self.unify_at(&Ty::Dec, &tt, &target_expr);
     }
 
@@ -369,7 +377,7 @@ impl Body<'_, '_> {
         };
         match pattern {
             CasePattern::Number { decimal, .. } => {
-                let t = if *decimal { Ty::Dec } else { self.subst.flexible() };
+                let t = if *decimal { self.subst.fraction() } else { self.subst.flexible() };
                 literal(self, t);
             }
             CasePattern::Text(_) => literal(self, Ty::Text),

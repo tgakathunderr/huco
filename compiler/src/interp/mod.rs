@@ -13,7 +13,7 @@ pub mod ops;
 pub(crate) mod place;
 pub mod value;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::io::{BufRead, Write};
 
@@ -97,6 +97,23 @@ pub struct Interpreter<'p> {
     pub(crate) rng: u64,
     pub(crate) args: Vec<String>,
     pub(crate) depth: usize,
+    /// The kernel of each GPU loop (see `crate::gpu`).
+    pub(crate) gpu: crate::gpu::Kernels,
+    /// The number literals the checker made Singles (by span).
+    pub(crate) singles: HashSet<(usize, usize)>,
+}
+
+/// What running needs from the type checker, which only GPU loops and Singles do:
+/// the kernels of GPU loops, and which number literals are Singles.
+fn checked_extras(program: &Program, tables: &Tables, src: &str) -> (crate::gpu::Kernels, HashSet<(usize, usize)>) {
+    let gpu = crate::gpu::has_gpu_loops(program);
+    if !gpu && !src.contains("Single") {
+        return Default::default();
+    }
+    let (_, info) = crate::check::check_program_typed(program, tables, src);
+    let singles = info.exprs.iter().filter(|(_, t)| **t == crate::check::types::Ty::Single).map(|(&span, _)| span).collect();
+    let kernels = if gpu { crate::gpu::kernels(program, tables, &info).0 } else { crate::gpu::Kernels::new() };
+    (kernels, singles)
 }
 
 impl<'p> Interpreter<'p> {
@@ -108,6 +125,7 @@ impl<'p> Interpreter<'p> {
         input: &'p mut dyn BufRead,
         options: RunOptions,
     ) -> Self {
+        let (gpu, singles) = checked_extras(program, tables, src);
         let mut interp = Self {
             tables,
             src,
@@ -121,6 +139,8 @@ impl<'p> Interpreter<'p> {
             rng: builtins::seed(options.seed),
             args: options.args,
             depth: 0,
+            gpu,
+            singles,
         };
         interp.register(program);
         interp

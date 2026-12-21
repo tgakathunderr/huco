@@ -127,6 +127,7 @@ impl<'p> Interpreter<'p> {
                 other => other,
             },
             StmtKind::Parallel(block) => self.exec_parallel(block),
+            StmtKind::OnGpu(block) => self.exec_on_gpu(stmt, block),
             _ => unreachable!("simple statements are run by `exec_stmt`"),
         }
     }
@@ -248,14 +249,20 @@ impl<'p> Interpreter<'p> {
             }
             return Ok(Flow::Next);
         }
+        let single = [&start, &end, &step].iter().any(|v| matches!(v, Value::Single(_)));
         let (Some(mut x), Some(end), Some(step)) = (start.as_f64(), end.as_f64(), step.as_f64()) else {
             return Err(failure("A counting loop needs numbers.", span));
         };
+        // A Single counter is rounded to a Single after each step, like `add` would.
+        let make = |x: f64| if single { Value::Single(x as f32) } else { Value::Dec(x) };
         while if step > 0.0 { x <= end } else { x >= end } {
-            if let Some(flow) = self.iteration(body, vec![(var.name.as_str(), Value::Dec(x))])? {
+            if let Some(flow) = self.iteration(body, vec![(var.name.as_str(), make(x))])? {
                 return Ok(flow);
             }
             x += step;
+            if single {
+                x = f64::from(x as f32);
+            }
         }
         Ok(Flow::Next)
     }
@@ -278,6 +285,60 @@ impl<'p> Interpreter<'p> {
     /// Runs each statement; the first failure (in source order) is raised after all have run.
     /// Phase 1 runs them one after another; the results are the same because the
     /// statements may not share variables (spec §2.4).
+    /// `on the graphics card, for each …`: runs the loop on the GPU when it can,
+    /// and otherwise as an ordinary loop (which also reports any failure).
+    fn exec_on_gpu(&mut self, stmt: &'p Stmt, block: &'p Block) -> R<Flow> {
+        if let Some(kernel) = crate::gpu::kernel_for(&self.gpu, stmt).cloned() {
+            if self.run_on_gpu(&kernel, block)? {
+                return Ok(Flow::Next);
+            }
+        }
+        self.exec_stmts(block)
+    }
+
+    /// Gives whether the loop ran on the GPU; if it did, its lists are changed.
+    fn run_on_gpu(&mut self, kernel: &crate::gpu::Kernel, block: &'p Block) -> R<bool> {
+        let range = match block.first().map(|s| &s.kind) {
+            Some(StmtKind::ForRange { from, to, step, .. }) => {
+                let bound = |interp: &mut Self, e: &'p Expr| -> R<Option<i64>> {
+                    Ok(match interp.eval(e)? {
+                        Value::Int(i) => Some(i),
+                        _ => None,
+                    })
+                };
+                let first = bound(self, from)?;
+                let last = bound(self, to)?;
+                let by = match step {
+                    Some(s) => bound(self, s)?,
+                    None => Some(1),
+                };
+                match (first, last, by) {
+                    (Some(a), Some(b), Some(s)) => Some((a, b, s)),
+                    _ => return Ok(false), // Decimal bounds: the CPU loop counts them
+                }
+            }
+            _ => None,
+        };
+        let mut values = Vec::with_capacity(kernel.inputs.len());
+        for input in &kernel.inputs {
+            match self.env.get(&input.name) {
+                Some(var) => values.push(var.value.clone()),
+                None => return Ok(false),
+            }
+        }
+        if !crate::gpu::run(kernel, &mut values, range) {
+            return Ok(false);
+        }
+        for (input, value) in kernel.inputs.iter().zip(values) {
+            if matches!(input.kind, crate::gpu::InputKind::List { written: true, .. }) {
+                if let Some(var) = self.env.get_mut(&input.name) {
+                    var.value = value;
+                }
+            }
+        }
+        Ok(true)
+    }
+
     fn exec_parallel(&mut self, block: &'p Block) -> R<Flow> {
         let mut first_failure = None;
         let mut flow = Flow::Next;
@@ -325,7 +386,7 @@ pub(crate) fn add_into(slot: &mut Value, value: Value) -> Result<(), String> {
                 Rc::make_mut(xs).push(value);
             }
         }
-        Value::Int(_) | Value::Dec(_) => *slot = arithmetic(BinOp::Add, slot, &value)?,
+        Value::Int(_) | Value::Dec(_) | Value::Single(_) => *slot = arithmetic(BinOp::Add, slot, &value)?,
         Value::Text(_) => return Err("You can't add to text; use `set t to t followed by …`.".into()),
         other => return Err(format!("I can't add to {}.", other.describe())),
     }

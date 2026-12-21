@@ -31,6 +31,9 @@ pub fn arithmetic(op: BinOp, a: &Value, b: &Value) -> OpResult {
     if op == BinOp::Div {
         return divide(a, b);
     }
+    if matches!(a, Value::Single(_)) || matches!(b, Value::Single(_)) {
+        return single_arithmetic(op, a, b);
+    }
     if let (Value::Int(x), Value::Int(y)) = (a, b) {
         let result = match op {
             BinOp::Add => x.checked_add(*y),
@@ -49,8 +52,30 @@ pub fn arithmetic(op: BinOp, a: &Value, b: &Value) -> OpResult {
     }
 }
 
-/// Division always gives a Decimal (spec §4.3).
+/// Arithmetic with a Single: the other side (a literal) becomes a Single, and the
+/// result is rounded to a Single. Each operation is done on 64-bit decimals and
+/// then rounded, which gives exactly the 32-bit result (64 bits are more than
+/// twice as precise), the same as native code and the graphics card.
+fn single_arithmetic(op: BinOp, a: &Value, b: &Value) -> OpResult {
+    let (Some(x), Some(y)) = (a.as_f32(), b.as_f32()) else {
+        return Err(format!("`{}` needs two numbers, but got {} and {}.", op_word(op), a.describe(), b.describe()));
+    };
+    let (x, y) = (f64::from(x), f64::from(y));
+    let result = match op {
+        BinOp::Add => x + y,
+        BinOp::Sub => x - y,
+        BinOp::Mul => x * y,
+        _ if y == 0.0 => return Err(DIVIDE_BY_ZERO.into()),
+        _ => x / y,
+    };
+    Ok(Value::Single(result as f32))
+}
+
+/// Division gives a Decimal (spec §4.3), or a Single when a Single is divided.
 pub fn divide(a: &Value, b: &Value) -> OpResult {
+    if matches!(a, Value::Single(_)) || matches!(b, Value::Single(_)) {
+        return single_arithmetic(BinOp::Div, a, b);
+    }
     match (a.as_f64(), b.as_f64()) {
         (Some(_), Some(0.0)) => Err(DIVIDE_BY_ZERO.into()),
         (Some(x), Some(y)) => Ok(Value::Dec(x / y)),
@@ -62,6 +87,7 @@ pub fn negate(v: &Value) -> OpResult {
     match v {
         Value::Int(i) => i.checked_neg().map(Value::Int).ok_or_else(|| TOO_BIG.to_string()),
         Value::Dec(d) => Ok(Value::Dec(-d)),
+        Value::Single(s) => Ok(Value::Single(-s)),
         other => Err(format!("Only a number can be made negative, but this is {}.", other.describe())),
     }
 }
@@ -109,8 +135,16 @@ pub fn convert(v: &Value, ty: &Type) -> OpResult {
     };
     match (name, v) {
         ("Text", _) => Ok(Value::text(text_form(v))),
-        ("Integer", Value::Int(_)) | ("Decimal", Value::Dec(_)) | ("Boolean", Value::Bool(_)) => Ok(v.clone()),
+        ("Integer", Value::Int(_)) | ("Decimal", Value::Dec(_)) | ("Boolean", Value::Bool(_)) | ("Single", Value::Single(_)) => {
+            Ok(v.clone())
+        }
         ("Integer", Value::Dec(d)) => decimal_to_integer(*d),
+        ("Integer", Value::Single(s)) => decimal_to_integer(f64::from(*s)),
+        ("Decimal", Value::Single(s)) => Ok(Value::Dec(f64::from(*s))),
+        ("Single", Value::Int(_) | Value::Dec(_)) => Ok(Value::Single(v.as_f32().unwrap_or(f32::NAN))),
+        ("Single", Value::Text(_)) => convert(v, &Type::Named { name: "Decimal".into(), args: vec![] })
+            .map(|d| Value::Single(d.as_f32().unwrap_or(f32::NAN)))
+            .map_err(|_| format!("{} is not a number, so it can't be turned into a Single.", quote(&text_form(v)))),
         ("Integer", Value::Text(t)) => t
             .trim()
             .parse::<i64>()
@@ -161,6 +195,17 @@ mod tests {
     fn division_gives_decimal_and_rejects_zero() {
         assert_eq!(divide(&Value::Int(7), &Value::Int(2)), Ok(Value::Dec(3.5)));
         assert_eq!(divide(&Value::Int(7), &Value::Int(0)), Err(DIVIDE_BY_ZERO.into()));
+    }
+
+    #[test]
+    fn singles_round_every_operation_to_32_bits() {
+        let tenth = convert(&Value::Dec(0.1), &named("Single")).unwrap_or(Value::Nothing);
+        let three = arithmetic(BinOp::Mul, &tenth, &Value::Int(3));
+        assert_eq!(three, Ok(Value::Single(0.1f32 * 3.0)));
+        assert_eq!(divide(&Value::Single(1.0), &Value::Single(3.0)), Ok(Value::Single(1.0f32 / 3.0)));
+        assert_eq!(divide(&Value::Single(1.0), &Value::Dec(0.0)), Err(DIVIDE_BY_ZERO.into()));
+        assert_eq!(convert(&Value::Single(2.5), &named("Decimal")), Ok(Value::Dec(2.5)));
+        assert_eq!(convert(&Value::text("0.5"), &named("Single")), Ok(Value::Single(0.5)));
     }
 
     #[test]

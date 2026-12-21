@@ -46,7 +46,7 @@ statement =
     | say_stmt | write_stmt
     | if_stmt | while_stmt | repeat_stmt | for_stmt | depending_stmt
     | try_stmt | fail_stmt | return_stmt | stop_stmt | skip_stmt
-    | check_stmt | parallel_stmt
+    | check_stmt | parallel_stmt | gpu_stmt
     | phrase_stmt ;
 ```
 
@@ -165,6 +165,14 @@ parallel_stmt = "do" "these" "at" "same" "time" block ;
 ```
 
 Each statement directly inside the block runs concurrently; the block finishes when all have finished. A statement in the block must not set a variable that another statement in the same block reads or sets (compile error). Variables created inside the block are visible after it. If any statement fails, the others are allowed to finish and the first failure (in source order) is raised.
+
+### GPU loops (Layer 3)
+
+```
+gpu_stmt = "on" "graphics" "card" "," for_stmt ;
+```
+
+(`the` is dropped like every article.) The `for_stmt` is `for each x in …` or `for each i from …`; its iterations run at the same time on the GPU. What the loop may do is in 04-types.md §4.10; anything else is error E0218.
 
 ## 2.5 Definitions
 

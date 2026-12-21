@@ -22,3 +22,9 @@ cranelift-jit = "0.135.12"
 cranelift-module = "0.135.12"
 cranelift-native = "0.135.12"
 mimalloc = "0.1.52"
+smallvec = { version = "1.15", features = ["union", "const_generics"] }
+wgpu = { version = "31", default-features = false, features = ["std", "dx12", "metal", "vulkan", "wgsl"] }
+pollster = "1"
+
+[dev-dependencies]
+naga = { version = "31", features = ["wgsl-in"] }

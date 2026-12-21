@@ -1,0 +1,29 @@
+-- GPU benchmark: a Mandelbrot set of size by size points (default 1000) in
+-- Singles, 32-bit decimals, which every graphics card has; one GPU thread per
+-- point counts its steps (at most 200), then the total is printed.
+-- Run it with HUCO_GPU=off to time the same loop on the CPU.
+set size to 1000
+for each word in command-line arguments:
+    set size to word as Integer or else size
+set steps to empty list of Integer
+repeat size * size times:
+    add 0 to steps
+let scale be 3 / (size as Single)
+on the graphics card, for each i from 1 to size * size:
+    set row to quotient of (i - 1) and size
+    set column to remainder of (i - 1) and size
+    set cx to (column as Single) * scale - 2
+    set cy to (row as Single) * scale - 1.5
+    set zx (Single) to 0
+    set zy (Single) to 0
+    set n to 0
+    while n < 200 and zx * zx + zy * zy <= 4:
+        set t to zx * zx - zy * zy + cx
+        set zy to 2 * zx * zy + cy
+        set zx to t
+        add 1 to n
+    set item i of steps to n
+set total to 0
+for each s in steps:
+    add s to total
+say "{total} steps in all"

@@ -164,6 +164,11 @@ impl FnLower<'_, '_> {
         Some(match slot.ty {
             t @ (MTy::Int | MTy::Dec | MTy::Bool) => (self.assign_temp(t, Rvalue::LoadField(fields, slot.position, t)), t),
             MTy::Val => (self.rt_value(Rt::FieldAt(slot.position), vec![fields], MTy::Val, span), MTy::Val),
+            // A Single field is kept boxed.
+            MTy::Single => {
+                let boxed = self.rt_value(Rt::FieldAt(slot.position), vec![fields], MTy::Val, span);
+                (self.coerce(boxed, MTy::Val, MTy::Single), MTy::Single)
+            }
         })
     }
 
@@ -175,7 +180,7 @@ impl FnLower<'_, '_> {
         let Some(alias) = self.alias_at(&key) else { return false };
         let Some(slot) = self.slot(&alias.record, &name.name) else { return false };
         let arith = match (op, slot.ty) {
-            (_, MTy::Val) | (UpdateOp::Remove, _) => return false,
+            (_, MTy::Val | MTy::Single) | (UpdateOp::Remove, _) => return false,
             (_, _) if t == MTy::Val => return false,
             (UpdateOp::Set, _) => None,
             (UpdateOp::Add, MTy::Int | MTy::Dec) => Some(AstOp::Add),

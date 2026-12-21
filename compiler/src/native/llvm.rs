@@ -18,6 +18,7 @@ pub(super) fn lt(t: MTy) -> &'static str {
     match t {
         MTy::Int | MTy::Val => "i64",
         MTy::Dec => "double",
+        MTy::Single => "float",
         MTy::Bool => "i8",
     }
 }
@@ -68,7 +69,7 @@ pub(super) fn emit(m: &Module, src: &str, file: &str) -> String {
     );
     ir.push_str("declare i32 @huco_aot_main(ptr, i64, ptr, i64, ptr, i64, ptr)\n");
     ir.push_str("declare void @llvm.trap() cold noreturn nounwind\n");
-    ir.push_str("declare double @llvm.fabs.f64(double)\ndeclare double @llvm.sqrt.f64(double)\n");
+    ir.push_str("declare double @llvm.fabs.f64(double)\ndeclare double @llvm.sqrt.f64(double)\ndeclare float @llvm.fabs.f32(float)\n");
     // Branch weights: a failure check almost never fails.
     ir.push_str("!0 = !{!\"branch_weights\", i32 1, i32 2000}\n");
     for op in ["sadd", "ssub", "smul"] {

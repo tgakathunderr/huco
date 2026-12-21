@@ -25,6 +25,8 @@ pub enum Value {
     Map(Rc<Vec<(Value, Value)>>),
     /// A record, or a choice option (plain or carrying fields).
     Record(Rc<RecordValue>),
+    /// A 32-bit decimal (Layer 4). Last, so the other tags stay as native code expects.
+    Single(f32),
 }
 
 /// Where a value's payload (the number or Boolean) starts, for native code.
@@ -48,8 +50,15 @@ pub struct RecordShape {
 #[derive(Clone, Debug)]
 pub struct RecordValue {
     pub shape: Rc<RecordShape>,
-    pub values: Vec<Value>,
+    pub values: Fields,
 }
+
+/// How many fields a record keeps inside its own allocation; records with more
+/// keep them in a second one. Most records are small (tree nodes, points, pairs).
+pub const INLINE_FIELDS: usize = 3;
+
+/// A record's field values, in the order its type declares them.
+pub type Fields = smallvec::SmallVec<[Value; INLINE_FIELDS]>;
 
 impl RecordValue {
     pub fn ty(&self) -> &str {
@@ -92,6 +101,7 @@ impl Value {
         match self {
             Value::Int(_) => "an Integer".into(),
             Value::Dec(_) => "a Decimal".into(),
+            Value::Single(_) => "a Single".into(),
             Value::Bool(_) => "a Boolean (true or false)".into(),
             Value::Text(_) => "some text".into(),
             Value::Nothing => "nothing".into(),
@@ -109,6 +119,17 @@ impl Value {
         match self {
             Value::Int(i) => Some(*i as f64),
             Value::Dec(d) => Some(*d),
+            Value::Single(s) => Some(f64::from(*s)),
+            _ => None,
+        }
+    }
+
+    /// A number as a Single: rounded to the nearest one (spec §4.10).
+    pub fn as_f32(&self) -> Option<f32> {
+        match self {
+            Value::Int(i) => Some(*i as f32),
+            Value::Dec(d) => Some(*d as f32),
+            Value::Single(s) => Some(*s),
             _ => None,
         }
     }
@@ -120,6 +141,8 @@ impl PartialEq for Value {
         use Value::*;
         match (self, other) {
             (Int(a), Int(b)) => a == b,
+            // A Single meets other numbers only as a literal, which is rounded to a Single.
+            (Single(_), Int(_) | Dec(_) | Single(_)) | (Int(_) | Dec(_), Single(_)) => self.as_f32() == other.as_f32(),
             (Int(_) | Dec(_), Int(_) | Dec(_)) => self.as_f64() == other.as_f64(),
             (Bool(a), Bool(b)) => a == b,
             (Text(a), Text(b)) => a == b,
@@ -140,12 +163,21 @@ pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
         (Value::Int(x), Value::Int(y)) => Some(x.cmp(y)),
         (Value::Text(x), Value::Text(y)) => Some(x.cmp(y)),
+        (Value::Single(_), _) | (_, Value::Single(_)) => a.as_f32()?.partial_cmp(&b.as_f32()?),
         _ => a.as_f64()?.partial_cmp(&b.as_f64()?),
     }
 }
 
 /// The shortest text that reads back as the same Decimal, always with `.` or an exponent.
 pub fn format_decimal(x: f64) -> String {
+    if x.is_infinite() {
+        return if x > 0.0 { "infinity".into() } else { "-infinity".into() };
+    }
+    format!("{x:?}")
+}
+
+/// The shortest text that reads back as the same Single.
+pub fn format_single(x: f32) -> String {
     if x.is_infinite() {
         return if x > 0.0 { "infinity".into() } else { "-infinity".into() };
     }
@@ -201,6 +233,7 @@ fn nested_form(v: &Value) -> String {
     match v {
         Value::Int(i) => i.to_string(),
         Value::Dec(d) => format_decimal(*d),
+        Value::Single(s) => format_single(*s),
         Value::Bool(b) => b.to_string(),
         Value::Text(s) => quote(s),
         Value::Nothing => "nothing".into(),
@@ -242,6 +275,9 @@ mod tests {
         assert_eq!(text_form(&Value::Dec(3.0)), "3.0");
         assert_eq!(text_form(&Value::Dec(0.1 + 0.2)), "0.30000000000000004");
         assert_eq!(text_form(&Value::Dec(1e21)), "1e21");
+        assert_eq!(text_form(&Value::Single(0.1)), "0.1");
+        assert_eq!(text_form(&Value::Single(0.1 * 3.0)), "0.3");
+        assert_eq!(text_form(&Value::Single(f32::INFINITY)), "infinity");
         assert_eq!(text_form(&ints(&[1, 2, 3])), "list of 1, 2 and 3");
         assert_eq!(text_form(&ints(&[])), "empty list");
         assert_eq!(text_form(&Value::list(vec![Value::text("Ada")])), "list of \"Ada\"");

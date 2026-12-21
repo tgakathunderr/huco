@@ -147,16 +147,24 @@ fn numbers(host: &mut dyn Host, name: &str, a: &[Value]) -> Option<Out> {
         })(),
         "absolute value of _" => match &a[0] {
             Value::Int(i) => i.checked_abs().map(Value::Int).ok_or_else(|| TOO_BIG.to_string()),
+            Value::Single(s) => Ok(Value::Single(s.abs())),
             v => dec(v).map(|d| Value::Dec(d.abs())),
         },
         "square root of _" => dec(&a[0]).and_then(|d| {
-            if d < 0.0 { Err("A negative number has no square root.".into()) } else { Ok(Value::Dec(d.sqrt())) }
+            if d < 0.0 {
+                Err("A negative number has no square root.".into())
+            } else if matches!(a[0], Value::Single(_)) {
+                Ok(Value::Single(d.sqrt() as f32)) // exact: see `ops::single_arithmetic`
+            } else {
+                Ok(Value::Dec(d.sqrt()))
+            }
         }),
         "power of _ and _" => match (&a[0], &a[1]) {
             (Value::Int(x), Value::Int(y)) => match u32::try_from(*y) {
                 Ok(y) => x.checked_pow(y).map(Value::Int).ok_or_else(|| TOO_BIG.to_string()),
                 Err(_) => Err("A whole-number power must be 0 or more; use Decimals for other powers.".into()),
             },
+            (Value::Single(_), _) | (_, Value::Single(_)) => dec(&a[0]).and_then(|x| Ok(Value::Single(x.powf(dec(&a[1])?) as f32))),
             (x, y) => dec(x).and_then(|x| Ok(Value::Dec(x.powf(dec(y)?)))),
         },
         "round _" => dec(&a[0]).and_then(|d| decimal_to_integer(d.round())),

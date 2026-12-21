@@ -84,6 +84,7 @@ impl<'a> Parser<'a> {
                 Ok(StmtKind::Check(p.parse_expr()?))
             })?,
             "do" => self.parse_parallel()?,
+            "on" if self.is_word_at(1, "graphics") && self.is_word_at(2, "card") => self.parse_on_gpu()?,
             "otherwise" => {
                 return Err(Diagnostic::new(
                     "E0103",
@@ -398,6 +399,24 @@ impl<'a> Parser<'a> {
         let problem = if self.eat_word("with") { Some(self.ident("a name for the problem")?) } else { None };
         let handler = self.parse_block()?;
         Ok(StmtKind::Try { body, problem, handler })
+    }
+
+    /// `on the graphics card, for each …:` (the article is dropped by the lexer).
+    fn parse_on_gpu(&mut self) -> PResult<StmtKind> {
+        let start = self.span();
+        for _ in 0..3 {
+            self.advance();
+        }
+        self.expect_sym(Sym::Comma)?;
+        if !self.is_word("for") {
+            return Err(Diagnostic::new("E0101", "After `on the graphics card,` write a `for each …:` loop.", self.span()));
+        }
+        let loop_kind = self.parse_for()?;
+        if matches!(loop_kind, StmtKind::ForEachPair { .. }) {
+            let message = "A loop over the keys and values of a map can't run on the graphics card.";
+            return Err(Diagnostic::new("E0101", message, start));
+        }
+        Ok(StmtKind::OnGpu(vec![Stmt { kind: loop_kind, span: start.to(self.prev_span()) }]))
     }
 
     fn parse_parallel(&mut self) -> PResult<StmtKind> {

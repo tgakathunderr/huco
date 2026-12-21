@@ -131,6 +131,7 @@ impl<'t> Printer<'t> {
                 ("(try)".into(), vec![(None, body), (Some(format!("if it fails{with}")), handler)])
             }
             StmtKind::Parallel(body) => ("(at the same time)".into(), vec![(None, body)]),
+            StmtKind::OnGpu(body) => ("(on the graphics card)".into(), vec![(None, body)]),
             _ => unreachable!("simple statements are printed by `stmt`"),
         };
         self.line(depth, head, out);

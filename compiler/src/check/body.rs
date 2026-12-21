@@ -50,11 +50,13 @@ pub(crate) struct Body<'c, 'p> {
     seen: Vec<(Span, Ty)>,
     /// Every variable's type, by the span of the name that makes it.
     seen_vars: Vec<(Span, Ty)>,
+    /// The outside variables each GPU loop mentions (see `TypeInfo::gpu_outer`).
+    seen_gpu: Vec<(Span, Vec<(String, Ty)>)>,
 }
 
 impl<'c, 'p> Body<'c, 'p> {
     pub fn new(ck: &'c mut Checker<'p>, ret: Return) -> Self {
-        Body { ck, subst: Subst::default(), scopes: vec![Vec::new()], params: HashMap::new(), ret, loops: 0, empties: Vec::new(), seen: Vec::new(), seen_vars: Vec::new() }
+        Body { ck, subst: Subst::default(), scopes: vec![Vec::new()], params: HashMap::new(), ret, loops: 0, empties: Vec::new(), seen: Vec::new(), seen_vars: Vec::new(), seen_gpu: Vec::new() }
     }
 
     pub fn check_main(mut self, stmts: &[&Stmt]) {
@@ -115,6 +117,10 @@ impl<'c, 'p> Body<'c, 'p> {
             let ty = self.subst.zonk(&ty);
             self.ck.info.vars.insert((span.start, span.end), ty);
         }
+        for (span, outer) in std::mem::take(&mut self.seen_gpu) {
+            let outer = outer.into_iter().map(|(n, t)| (n, self.subst.zonk(&t))).collect();
+            self.ck.info.gpu_outer.insert((span.start, span.end), outer);
+        }
         for (ty, span, kind) in std::mem::take(&mut self.empties) {
             if self.subst.has_unknowns(&ty) {
                 self.ck.diags.push(
@@ -132,6 +138,12 @@ impl<'c, 'p> Body<'c, 'p> {
     /// Records the type of the variable a name makes, for later stages.
     pub fn note_var(&mut self, span: Span, ty: &Ty) {
         self.seen_vars.push((span, ty.clone()));
+    }
+
+    /// Records the variables from outside a GPU loop that it mentions.
+    pub fn note_gpu_loop(&mut self, stmt: &crate::ast::Stmt) {
+        let outer = crate::gpu::mentioned(stmt).into_iter().filter_map(|n| self.lookup(&n).map(|v| (n, v.ty.clone()))).collect();
+        self.seen_gpu.push((stmt.span, outer));
     }
 
     pub fn note_empty(&mut self, ty: Ty, span: Span, kind: &'static str) {
@@ -287,8 +299,9 @@ impl<'c, 'p> Body<'c, 'p> {
         }
         let message = format!("{} is {}, but {} is needed here.", capital(what), a(&found), a(&expected));
         match (&expected, &found) {
-            (Ty::Dec, Ty::Int) => self.error_help("E0202", message, span, "Write `… as Decimal` to convert it."),
-            (Ty::Int, Ty::Dec) => {
+            (Ty::Dec, Ty::Int | Ty::Single) => self.error_help("E0202", message, span, "Write `… as Decimal` to convert it."),
+            (Ty::Single, Ty::Int | Ty::Dec) => self.error_help("E0202", message, span, "Write `… as Single` to convert it."),
+            (Ty::Int, Ty::Dec | Ty::Single) => {
                 self.error_help("E0202", message, span, "Use `round …`, `floor of …` or `… as Integer` to make a whole number.")
             }
             (Ty::Text, _) => self.error_help("E0202", message, span, "Write `… as Text` to get its text form."),

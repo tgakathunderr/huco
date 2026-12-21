@@ -139,6 +139,7 @@ impl FnLower<'_, '_> {
                     let site = self.lw.site(span);
                     (self.assign_temp(MTy::Int, Rvalue::Checked(CheckedOp::NegInt, v, Operand::Int(0), site)), MTy::Int)
                 }
+                (v, MTy::Single) => (self.assign_temp(MTy::Single, Rvalue::Unary(UnOp::NegSingle, v)), MTy::Single),
                 (v, t) => {
                     let v = self.coerce(v, t, MTy::Dec);
                     (self.assign_temp(MTy::Dec, Rvalue::Unary(UnOp::NegDec, v)), MTy::Dec)
@@ -258,10 +259,14 @@ impl FnLower<'_, '_> {
             };
             let (v, t) = self.value(expr)?;
             let stored = type_mty(field_ty);
-            let v = if stored == MTy::Dec { self.coerce(v, t, MTy::Dec) } else { v };
-            let vt = if stored == MTy::Dec { MTy::Dec } else { t };
+            // A Decimal field holds a raw Decimal; a Single field holds a boxed Single.
+            let (v, vt) = match (stored, t) {
+                (MTy::Dec, _) => (self.coerce(v, t, MTy::Dec), MTy::Dec),
+                (_, MTy::Single) => (self.boxed(v, t), MTy::Val),
+                _ => (v, t),
+            };
             let kind = match vt {
-                MTy::Val => 0,
+                MTy::Val | MTy::Single => 0,
                 MTy::Int => 1,
                 MTy::Dec => 2,
                 MTy::Bool => 3,
@@ -310,12 +315,14 @@ impl FnLower<'_, '_> {
         let (l, lt) = self.value(left)?;
         let (r, rt) = self.value(right)?;
         let t = match (op, self.ety(e)) {
+            _ if lt == MTy::Single || rt == MTy::Single => MTy::Single,
+            (AstOp::Div, Some(MTy::Single)) => MTy::Single,
             (AstOp::Div, _) => MTy::Dec,
-            (_, Some(t @ (MTy::Int | MTy::Dec))) => t,
+            (_, Some(t @ (MTy::Int | MTy::Dec | MTy::Single))) => t,
             _ if lt == MTy::Dec || rt == MTy::Dec => MTy::Dec,
             _ => MTy::Int,
         };
-        if [lt, rt].iter().any(|x| !matches!(x, MTy::Int | MTy::Dec)) {
+        if [lt, rt].iter().any(|x| !matches!(x, MTy::Int | MTy::Dec | MTy::Single)) {
             return unsupported("arithmetic on values that are not numbers", e.span);
         }
         let (l, r) = (self.coerce(l, lt, t), self.coerce(r, rt, t));
@@ -348,13 +355,20 @@ impl FnLower<'_, '_> {
     fn convert(&mut self, value: &Expr, ty: &Type, span: Span) -> L<(Operand, MTy)> {
         let (v, vt) = self.value(value)?;
         let to = match ty {
-            Type::Named { name, args } if args.is_empty() && matches!(name.as_str(), "Integer" | "Decimal") => type_mty(ty),
+            Type::Named { name, args } if args.is_empty() && matches!(name.as_str(), "Integer" | "Decimal" | "Single") => {
+                type_mty(ty)
+            }
             _ => MTy::Val,
         };
         Ok(match (vt, to) {
             (from, to) if from == to => (v, to),
             (MTy::Int, MTy::Dec) => (self.coerce(v, MTy::Int, MTy::Dec), MTy::Dec),
             (MTy::Dec, MTy::Int) => (self.rt_value(Rt::Trunc, vec![v], MTy::Int, span), MTy::Int),
+            (MTy::Int | MTy::Dec, MTy::Single) | (MTy::Single, MTy::Dec) => (self.coerce(v, vt, to), to),
+            (MTy::Single, MTy::Int) => {
+                let d = self.coerce(v, MTy::Single, MTy::Dec);
+                (self.rt_value(Rt::Trunc, vec![d], MTy::Int, span), MTy::Int)
+            }
             _ => {
                 let v = self.boxed(v, vt);
                 let id = self.lw.type_id(ty);

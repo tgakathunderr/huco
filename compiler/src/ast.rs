@@ -245,6 +245,9 @@ pub enum StmtKind {
     Skip,
     Check(Expr),
     Parallel(Block),
+    /// `on the graphics card, for each …:`: one `for each` loop (over a list or a
+    /// range) whose iterations may run as a GPU kernel (spec §4, research §5.1).
+    OnGpu(Block),
     Call(Call),
 }
 

@@ -1,0 +1,25 @@
+-- GPU benchmark: the Collatz step count of every number up to a limit (default
+-- 1,000,000), one GPU thread per number, then the total and the longest.
+-- Run it with HUCO_GPU=off to time the same loop on the CPU.
+set limit to 1000000
+for each word in command-line arguments:
+    set limit to word as Integer or else limit
+set steps to empty list of Integer
+repeat limit times:
+    add 0 to steps
+on the graphics card, for each i from 1 to limit:
+    set count to 0
+    set x to i
+    while x is not 1:
+        if remainder of x and 2 is 0:
+            set x to quotient of x and 2
+        otherwise:
+            set x to 3 * x + 1
+        add 1 to count
+    set item i of steps to count
+set total to 0
+set longest to 0
+for each s in steps:
+    add s to total
+    set longest to larger of longest and s
+say "{total} steps in all, {longest} at most"

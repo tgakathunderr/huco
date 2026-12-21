@@ -26,7 +26,7 @@ use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{default_libcall_names, FuncId as ClFuncId, Linkage, Module as _};
 
-use super::codegen_rt::{all, ownership, rt_fn, RtFn, F64, I64, I8};
+use super::codegen_rt::{all, ownership, rt_fn, RtFn, F32, F64, I64, I8};
 use super::mir::{Arg, BinOp, Block, CheckedOp, Cmp, FailKind, Function, Inst, Local, MTy, Module, Operand, Rt, Rvalue, Terminator, UnOp};
 use super::runtime::{CALL_DEPTH, CALL_SITES, FAILING};
 use crate::interp::value::{PAYLOAD_OFFSET, VALUE_SIZE};
@@ -36,6 +36,7 @@ fn cl_type(t: MTy) -> Type {
     match t {
         MTy::Int | MTy::Val => I64,
         MTy::Dec => F64,
+        MTy::Single => F32,
         MTy::Bool => I8,
     }
 }
@@ -241,6 +242,7 @@ impl<'a, 'b> FnGen<'a, 'b> {
     fn zero(&mut self, t: MTy) -> Value {
         match t {
             MTy::Dec => self.b.ins().f64const(0.0),
+            MTy::Single => self.b.ins().f32const(0.0),
             _ => self.b.ins().iconst(cl_type(t), 0),
         }
     }
@@ -425,10 +427,13 @@ impl<'a, 'b> FnGen<'a, 'b> {
             Rvalue::Unary(op, x) => {
                 let x = self.operand(*x);
                 match op {
-                    UnOp::NegDec => self.b.ins().fneg(x),
-                    UnOp::AbsDec => self.b.ins().fabs(x),
+                    UnOp::NegDec | UnOp::NegSingle => self.b.ins().fneg(x),
+                    UnOp::AbsDec | UnOp::AbsSingle => self.b.ins().fabs(x),
                     UnOp::Not => self.b.ins().bxor_imm_s(x, 1),
                     UnOp::IntToDec => self.b.ins().fcvt_from_sint(F64, x),
+                    UnOp::IntToSingle => self.b.ins().fcvt_from_sint(F32, x),
+                    UnOp::DecToSingle => self.b.ins().fdemote(F32, x),
+                    UnOp::SingleToDec => self.b.ins().fpromote(F64, x),
                 }
             }
             Rvalue::Checked(op, x, y, site) => {
@@ -580,12 +585,12 @@ impl<'a, 'b> FnGen<'a, 'b> {
 
     fn binary(&mut self, op: BinOp, x: Value, y: Value) -> Value {
         match op {
-            BinOp::AddDec => self.b.ins().fadd(x, y),
-            BinOp::SubDec => self.b.ins().fsub(x, y),
-            BinOp::MulDec => self.b.ins().fmul(x, y),
+            BinOp::AddDec | BinOp::AddSingle => self.b.ins().fadd(x, y),
+            BinOp::SubDec | BinOp::SubSingle => self.b.ins().fsub(x, y),
+            BinOp::MulDec | BinOp::MulSingle => self.b.ins().fmul(x, y),
             BinOp::AddWrapInt => self.b.ins().iadd(x, y),
             BinOp::AddOverflowsInt => self.b.ins().sadd_overflow(x, y).1,
-            BinOp::Cmp(c, MTy::Dec) => self.b.ins().fcmp(float_cc(c), x, y),
+            BinOp::Cmp(c, MTy::Dec | MTy::Single) => self.b.ins().fcmp(float_cc(c), x, y),
             BinOp::Cmp(c, _) => self.b.ins().icmp(int_cc(c), x, y),
             // `smaller of x and y` gives `x` unless `y` is strictly smaller (and so on).
             BinOp::MinInt | BinOp::MaxInt => {
@@ -593,8 +598,9 @@ impl<'a, 'b> FnGen<'a, 'b> {
                 let pick_y = self.b.ins().icmp(cc, y, x);
                 self.b.ins().select(pick_y, y, x)
             }
-            BinOp::MinDec | BinOp::MaxDec => {
-                let cc = if op == BinOp::MinDec { FloatCC::LessThan } else { FloatCC::GreaterThan };
+            BinOp::MinDec | BinOp::MaxDec | BinOp::MinSingle | BinOp::MaxSingle => {
+                let smaller = matches!(op, BinOp::MinDec | BinOp::MinSingle);
+                let cc = if smaller { FloatCC::LessThan } else { FloatCC::GreaterThan };
                 let pick_y = self.b.ins().fcmp(cc, y, x);
                 self.b.ins().select(pick_y, y, x)
             }
@@ -626,8 +632,8 @@ impl<'a, 'b> FnGen<'a, 'b> {
                 self.b.ins().select(negative, neg, x)
             }
             CheckedOp::Quotient | CheckedOp::Remainder => self.divide(op, x, y, site),
-            CheckedOp::DivDec => {
-                let zero = self.b.ins().f64const(0.0);
+            CheckedOp::DivDec | CheckedOp::DivSingle => {
+                let zero = if op == CheckedOp::DivDec { self.b.ins().f64const(0.0) } else { self.b.ins().f32const(0.0) };
                 let is_zero = self.b.ins().fcmp(FloatCC::Equal, y, zero);
                 self.fail_if(is_zero, FailKind::DivideByZero, site);
                 self.b.ins().fdiv(x, y)
@@ -669,7 +675,7 @@ pub(super) fn inst_writes(inst: &Inst, written: &mut dyn FnMut(Local)) {
                 mark(&Operand::Local(*l));
             }
         }),
-        Rvalue::RuntimeArray(Rt::Builtin(_, mask), _, items, _) => {
+        Rvalue::RuntimeArray(Rt::Builtin(_, mask) | Rt::Gpu(_, mask), _, items, _) => {
             items.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).for_each(|(_, o)| mark(o));
         }
         Rvalue::RuntimeArray(Rt::Update(_) | Rt::UpdateAs(..), args, _, _) => args.iter().take(1).for_each(&mut *mark),

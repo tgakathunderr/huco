@@ -102,6 +102,7 @@ error[E0101]: I don't understand this sentence
 | E0214 | `divide` on an Integer variable | Dividing makes a decimal. Use `set n to quotient of n and 2`. |
 | E0215 | parallel statements share a variable | Two statements in `do these at the same time` both change `total`. |
 | E0217 | recursive phrase without `giving` | `factorial of n` calls itself, so it needs a `giving` type. |
+| E0218 | can't run on the graphics card | A loop on the graphics card can't change `total`, which was made outside it: its iterations run at the same time. |
 | W0301 | field name equals a phrase start | `length of x` calls the phrase; use `x's length` for the field. |
 | W0302 | variable shadows a predicate word | `n is even` calls the predicate `is even`, not a comparison with the variable `even`. |
 
