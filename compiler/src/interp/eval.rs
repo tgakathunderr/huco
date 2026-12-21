@@ -59,8 +59,12 @@ pub(crate) fn is_type(value: &Value, ty: &Type) -> bool {
 impl<'p> Interpreter<'p> {
     /// A number literal, as a Single where the checker made it one.
     fn literal(&self, v: Value, span: Span) -> Value {
-        if self.singles.contains(&(span.start, span.end)) {
+        let at = (span.start, span.end);
+        if self.literals.singles.contains(&at) {
             return Value::Single(v.as_f32().unwrap_or(f32::NAN));
+        }
+        if self.literals.decimals.contains(&at) {
+            return Value::Dec(v.as_f64().unwrap_or(f64::NAN));
         }
         v
     }

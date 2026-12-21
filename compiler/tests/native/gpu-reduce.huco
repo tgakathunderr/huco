@@ -1,0 +1,88 @@
+-- GPU loops that add to outside totals, keep the largest or smallest, and work
+-- through lists of records: the results are exactly the CPU's.
+a Body has:
+    a name (Text)
+    an x (Decimal)
+    a y (Decimal)
+    a vx (Decimal)
+    a vy (Decimal)
+    a mass (Decimal)
+
+set total to 0
+set best to -1000
+set least to 1000
+set sum to 0.0
+set small (Single) to 0
+on the graphics card, for each i from 1 to 100000:
+    add i * i to total
+    subtract i from total
+    set best to larger of best and remainder of (i * 7919) and 1009
+    set least to smaller of (remainder of (i * 31) and 997) and least
+    add (i as Single) / 3 to small
+on the graphics card, for each i from 1 to 100000:
+    add 1.0 / i to sum
+say total
+say best
+say least
+say sum
+say small
+
+set bodies to a list of a new Body with name "sun" and x 0.0 and y 0.0 and vx 0.0 and vy 0.0 and mass 1000.0
+for each k from 1 to 200:
+    add a new Body with name "p{k}" and x k * 1.5 and y k * 0.25 and vx 0.0 and vy 1.0 / k and mass 1.0 + k / 100 to bodies
+repeat 3 times:
+    on the graphics card, for each b in bodies, with position p:
+        set ax to 0.0
+        set ay to 0.0
+        for each o in bodies:
+            set dx to x of o - x of b
+            set dy to y of o - y of b
+            set d2 to dx * dx + dy * dy + 0.01
+            set f to mass of o / (d2 * square root of d2)
+            set ax to ax + dx * f
+            set ay to ay + dy * f
+        add ax * 0.01 to vx of item p of bodies
+        add ay * 0.01 to vy of item p of bodies
+    on the graphics card, for each b in bodies, with position p:
+        add vx of b * 0.01 to x of item p of bodies
+        add vy of b * 0.01 to y of item p of bodies
+set energy to 0.0
+for each b in bodies:
+    add mass of b * (vx of b * vx of b + vy of b * vy of b) / 2 to energy
+say energy
+say name of item 7 of bodies
+say x of item 7 of bodies
+
+-- The same in Singles, which every GPU has.
+a Star has:
+    a px (Single)
+    a pv (Single)
+set stars to a list of a new Star with px 0 and pv 0
+for each k from 1 to 300:
+    add a new Star with px (k as Single) * 0.5 and pv 0 to stars
+repeat 2 times:
+    on the graphics card, for each s in stars, with position p:
+        set pull (Single) to 0
+        for each o in stars:
+            set d to px of o - px of s
+            set pull to pull + d / (d * d + 0.25)
+        add pull * 0.001 to pv of item p of stars
+    on the graphics card, for each s in stars, with position p:
+        add pv of s to px of item p of stars
+set spread (Single) to 0
+set far (Single) to 0
+on the graphics card, for each s in stars:
+    add px of s * px of s to spread
+    set far to larger of far and px of s
+say spread
+say far
+say px of item 2 of stars
+
+-- A total that overflows partway runs again on the CPU, which reports it.
+set big to 9223372036854775000
+try:
+    on the graphics card, for each i from 1 to 10:
+        add 100 to big
+if it fails with problem:
+    say "caught: {problem}"
+say big

@@ -48,7 +48,15 @@ pub(crate) enum BuiltinError {
 
 /// Runs a built-in phrase. `changing` arguments are changed in `args`.
 pub(crate) fn run_builtin(host: &mut dyn Host, name: &str, args: &mut [Value]) -> Result<Value, BuiltinError> {
-    let found = numbers(host, name, args).or_else(|| collections(name, args)).or_else(|| text(name, args));
+    if name == "next request to _" {
+        // Waiting for a request can take any time: show what the program said first.
+        let _ = host.out().flush();
+    }
+    let found = numbers(host, name, args)
+        .or_else(|| collections(name, args))
+        .or_else(|| text(name, args))
+        .or_else(|| super::json::phrases(name, args))
+        .or_else(|| super::web::phrases(name, args));
     let result = match found {
         Some(result) => result,
         None => system(host, name, args)?.ok_or(BuiltinError::Missing)?,
@@ -127,7 +135,7 @@ fn sorted(xs: &[Value]) -> Result<Vec<Value>, String> {
     Ok(out)
 }
 
-fn extreme(xs: &[Value], want: Ordering) -> Out {
+pub(crate) fn extreme(xs: &[Value], want: Ordering) -> Out {
     let sorted = sorted(non_empty(xs)?)?;
     let pick = if want == Ordering::Greater { sorted.last() } else { sorted.first() };
     Ok(pick.cloned().unwrap_or(Value::Nothing))
@@ -297,6 +305,17 @@ fn read_file(path: &str) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|e| file_error(path, &e))
 }
 
+/// The names of the files in a folder, sorted.
+fn folder_files(path: &str) -> Out {
+    let entries = std::fs::read_dir(path).map_err(|e| match e.kind() {
+        ErrorKind::NotFound => format!("The folder {} does not exist.", quote(path)),
+        _ => format!("The folder {} could not be read: {e}.", quote(path)),
+    })?;
+    let mut names: Vec<String> = entries.filter_map(Result::ok).filter(|e| e.path().is_file()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    names.sort();
+    Ok(texts(names))
+}
+
 /// Phrases that touch the outside world. `Err` here is only for `end program`.
 fn system(host: &mut dyn Host, name: &str, a: &[Value]) -> Result<Option<Out>, BuiltinError> {
     let path = || txt(a.last().unwrap_or(&Value::Nothing)).map(str::to_string);
@@ -317,6 +336,9 @@ fn system(host: &mut dyn Host, name: &str, a: &[Value]) -> Result<Option<Out>, B
             Ok(Value::Nothing)
         })(),
         "file _ exists" => path().map(|p| Value::Bool(std::path::Path::new(&p).is_file())),
+        "files in folder _" => path().and_then(|p| folder_files(&p)),
+        "folder _ exists" => path().map(|p| Value::Bool(std::path::Path::new(&p).is_dir())),
+        "make folder _" => path().and_then(|p| std::fs::create_dir_all(&p).map(|_| Value::Nothing).map_err(|e| format!("The folder {} could not be made: {e}.", quote(&p)))),
         "delete file _" => path().and_then(|p| std::fs::remove_file(&p).map(|_| Value::Nothing).map_err(|e| file_error(&p, &e))),
         "current time" => Ok(Value::Dec(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()))),
         "wait _ seconds" => dec(&a[0]).and_then(|s| {

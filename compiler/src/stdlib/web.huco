@@ -1,0 +1,22 @@
+-- The standard library's `web` module: a small HTTP/1.1 server and client.
+--
+--     use web
+--     set server to web server on port 8080
+--     repeat forever:
+--         set request to next request to server
+--         reply to request with "Hello!"
+--
+-- `web server on port` listens on this computer only (127.0.0.1); `public web
+-- server on port` listens on every network the computer is on.
+
+a WebServer has:
+    a port (Integer)
+    a listener (Integer)
+
+a Request has:
+    a method (Text)
+    a path (Text)
+    a query (map from Text to Text)
+    a headers (map from Text to Text)
+    a body (Text)
+    a connection (Integer)

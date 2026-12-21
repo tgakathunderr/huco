@@ -1,0 +1,44 @@
+-- GPU benchmark: n bodies (default 4000) pulling on each other for 10 steps, in
+-- Singles. Each step is two GPU loops over a list of records: one thread per body
+-- adds up the pull of every other body, then each body moves.
+-- Run it with HUCO_GPU=off to time the same loops on the CPU.
+a Body has:
+    a name (Text)
+    an x (Single)
+    a y (Single)
+    a vx (Single)
+    a vy (Single)
+    a mass (Single)
+
+set count to 4000
+for each word in command-line arguments:
+    set count to word as Integer or else count
+set bodies to empty list of Body
+for each k from 1 to count:
+    let angle be (k as Single) * 0.618
+    let r be 1 + (k as Single) / (count as Single) * 50
+    add a new Body with name "body {k}" and x r * angle and y r / angle and vx 0 and vy 0 and mass 1 to bodies
+let dt be 0.001 as Single
+let start be current time
+repeat 10 times:
+    on the graphics card, for each b in bodies, with position p:
+        set ax (Single) to 0
+        set ay (Single) to 0
+        for each o in bodies:
+            set dx to x of o - x of b
+            set dy to y of o - y of b
+            set d2 to dx * dx + dy * dy + 0.01
+            set f to mass of o / (d2 * square root of d2)
+            set ax to ax + dx * f
+            set ay to ay + dy * f
+        add ax * dt to vx of item p of bodies
+        add ay * dt to vy of item p of bodies
+    on the graphics card, for each b in bodies, with position p:
+        add vx of b * dt to x of item p of bodies
+        add vy of b * dt to y of item p of bodies
+let took be current time - start
+set energy (Single) to 0
+on the graphics card, for each b in bodies:
+    add mass of b * (vx of b * vx of b + vy of b * vy of b) / 2 to energy
+say "kinetic energy {energy}"
+say "loops: {round (took * 1000)} ms"

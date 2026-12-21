@@ -1,0 +1,27 @@
+-- GPU benchmark: multiplying two n by n matrices (default 512) of Singles, kept
+-- row by row in lists. One GPU thread works out each cell of the product.
+-- Run it with HUCO_GPU=off to time the same loop on the CPU.
+set n to 512
+for each word in command-line arguments:
+    set n to word as Integer or else n
+set left to empty list of Single
+set right to empty list of Single
+set product to empty list of Single
+for each i from 1 to n * n:
+    add (remainder of i and 7) as Single to left
+    add (remainder of (i * 3) and 5) as Single / 4 to right
+    add 0 as Single to product
+let start be current time
+on the graphics card, for each cell from 1 to n * n:
+    set row to quotient of (cell - 1) and n
+    set column to remainder of (cell - 1) and n
+    set sum (Single) to 0
+    for each k from 1 to n:
+        set sum to sum + item (row * n + k) of left * item ((k - 1) * n + column + 1) of right
+    set item cell of product to sum
+let took be current time - start
+set checksum (Single) to 0
+on the graphics card, for each x in product:
+    add x to checksum
+say "checksum {checksum}"
+say "loop: {round (took * 1000)} ms"

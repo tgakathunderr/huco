@@ -6,7 +6,6 @@
 use super::lower::{FnLower, L};
 use super::mir::{Inst, MTy, Operand, Rt, Rvalue, Terminator};
 use crate::ast::{Block as AstBlock, Expr, ExprKind, Stmt, StmtKind};
-use crate::gpu::InputKind;
 
 impl FnLower<'_, '_> {
     pub(crate) fn on_gpu(&mut self, stmt: &Stmt, block: &AstBlock) -> L<()> {
@@ -16,7 +15,7 @@ impl FnLower<'_, '_> {
         let mut written = 0u32;
         let mut write_backs = Vec::new();
         for (i, input) in kernel.inputs.iter().enumerate() {
-            let is_written = matches!(input.kind, InputKind::List { written: true, .. });
+            let is_written = input.kind.is_written();
             if !is_written {
                 let name = Expr { kind: ExprKind::Name(input.name.clone()), span: stmt.span };
                 items.push(self.expr_as(&name, MTy::Val)?);

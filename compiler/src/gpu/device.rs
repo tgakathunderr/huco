@@ -6,17 +6,19 @@
 //! is compiled once. A run copies the loop's inputs to the GPU, runs one thread
 //! per iteration, and copies back the failure flag and the lists the loop
 //! changes; only when nothing failed does it change the caller's lists.
+//! Lists stay on the GPU after a run: when the next run of the same loop finds a
+//! list unchanged (the same bytes, which a loop's own changes also are) it uses
+//! the buffer already there instead of copying the list again.
 //!
 //! `HUCO_GPU=off` never uses the GPU; `HUCO_GPU=report` says on stderr where
 //! each GPU loop ran, and why not on the GPU.
 
 use std::collections::HashMap;
-use std::rc::Rc;
 use std::sync::{mpsc, Mutex, OnceLock};
 
 use wgpu::util::DeviceExt;
 
-use super::{Elem, InputKind, Kernel, Shape};
+use super::{buffers, Kernel, Shape};
 use crate::interp::value::Value;
 
 /// Threads per workgroup, as the kernels declare.
@@ -32,6 +34,13 @@ struct Gpu {
     float64: bool,
     /// Compiled kernels by source; `None` for one the device refused.
     pipelines: Mutex<HashMap<String, Option<wgpu::ComputePipeline>>>,
+    /// Lists left on the GPU, by kernel and binding, with what they hold.
+    kept: Mutex<HashMap<(u64, usize), Kept>>,
+}
+
+struct Kept {
+    bytes: Vec<u8>,
+    buffer: wgpu::Buffer,
 }
 
 static GPU: OnceLock<Option<Gpu>> = OnceLock::new();
@@ -78,6 +87,7 @@ fn open() -> Option<Gpu> {
         int64: wanted.contains(wgpu::Features::SHADER_INT64),
         float64: wanted.contains(wgpu::Features::SHADER_F64),
         pipelines: Mutex::new(HashMap::new()),
+        kept: Mutex::new(HashMap::new()),
     })
 }
 
@@ -175,93 +185,82 @@ impl Gpu {
     }
 }
 
-/// The parameters block: every field 8 bytes, in the kernel's order.
-fn params(kernel: &Kernel, values: &[Value], range: Option<(i64, i64, i64)>, count: u32) -> Option<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(16 + 8 * values.len());
-    bytes.extend_from_slice(&count.to_le_bytes());
-    // `params.zero`, which keeps products from being fused (see `texpr`).
-    bytes.extend_from_slice(&0u32.to_le_bytes());
-    if kernel.shape == Shape::Range {
-        let (first, _, step) = range?;
-        bytes.extend_from_slice(&first.to_le_bytes());
-        bytes.extend_from_slice(&step.to_le_bytes());
+/// How many workgroups a run of `count` iterations takes, in each dimension.
+fn groups(count: u32) -> (u64, u64) {
+    let groups = u64::from(count).div_ceil(GROUP);
+    if groups <= MAX_GROUPS {
+        (groups, 1)
+    } else {
+        (MAX_GROUPS, groups.div_ceil(MAX_GROUPS))
     }
-    for (input, value) in kernel.inputs.iter().zip(values) {
-        match (&input.kind, value) {
-            (InputKind::Scalar(Elem::Int), Value::Int(i)) => bytes.extend_from_slice(&i.to_le_bytes()),
-            (InputKind::Scalar(Elem::Dec), v) => bytes.extend_from_slice(&v.as_f64()?.to_le_bytes()),
-            (InputKind::Scalar(Elem::Bool), Value::Bool(b)) => bytes.extend_from_slice(&u64::from(*b).to_le_bytes()),
-            (InputKind::Scalar(Elem::Single), v) => {
-                bytes.extend_from_slice(&v.as_f32()?.to_le_bytes());
-                bytes.extend_from_slice(&[0; 4]);
-            }
-            (InputKind::List { .. }, Value::List(xs)) => bytes.extend_from_slice(&u64::from(u32::try_from(xs.len()).ok()?).to_le_bytes()),
-            _ => return None,
-        }
-    }
-    Some(bytes)
-}
-
-/// A list's items as the GPU keeps them (at least 8 bytes: buffers can't be empty).
-fn encode(elem: Elem, items: &[Value]) -> Option<Vec<u8>> {
-    let mut bytes = Vec::with_capacity(8 * items.len().max(1));
-    for item in items {
-        match (elem, item) {
-            (Elem::Int, Value::Int(i)) => bytes.extend_from_slice(&i.to_le_bytes()),
-            (Elem::Dec, v) => bytes.extend_from_slice(&v.as_f64()?.to_le_bytes()),
-            (Elem::Bool, Value::Bool(b)) => bytes.extend_from_slice(&u32::from(*b).to_le_bytes()),
-            (Elem::Single, v) => bytes.extend_from_slice(&v.as_f32()?.to_le_bytes()),
-            _ => return None,
-        }
-    }
-    if bytes.len() < 8 {
-        bytes.resize(8, 0);
-    }
-    Some(bytes)
-}
-
-fn decode(elem: Elem, bytes: &[u8], len: usize) -> Vec<Value> {
-    let width = if matches!(elem, Elem::Bool | Elem::Single) { 4 } else { 8 };
-    bytes
-        .chunks_exact(width)
-        .take(len)
-        .map(|c| match elem {
-            Elem::Int => Value::Int(i64::from_le_bytes(c.try_into().unwrap_or([0; 8]))),
-            Elem::Dec => Value::Dec(f64::from_le_bytes(c.try_into().unwrap_or([0; 8]))),
-            Elem::Bool => Value::Bool(u32::from_le_bytes(c.try_into().unwrap_or([0; 4])) != 0),
-            Elem::Single => Value::Single(f32::from_le_bytes(c.try_into().unwrap_or([0; 4]))),
-        })
-        .collect()
 }
 
 /// Runs the kernel. Gives `Some(true)` when it ran without a failure (and the
-/// lists are changed), `Some(false)` when an iteration failed, `None` when the
-/// GPU couldn't run it.
+/// variables are changed), `Some(false)` when an iteration failed, `None` when
+/// the GPU couldn't run it.
 fn dispatch(gpu: &Gpu, pipeline: &wgpu::ComputePipeline, kernel: &Kernel, values: &mut [Value], range: Option<(i64, i64, i64)>, count: u32) -> Option<bool> {
     let device = &gpu.device;
-    let storage = |contents: &[u8], extra: wgpu::BufferUsages| {
-        device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage: wgpu::BufferUsages::STORAGE | extra })
-    };
-    let params = storage(&params(kernel, values, range, count)?, wgpu::BufferUsages::empty());
-    let failed = storage(&[0u8; 4], wgpu::BufferUsages::COPY_SRC);
-    let mut lists = Vec::new(); // (input index, elem, length, buffer)
-    for (k, (input, value)) in kernel.inputs.iter().zip(values.iter()).enumerate() {
-        if let (InputKind::List { elem, written }, Value::List(xs)) = (&input.kind, value) {
-            let usage = if *written { wgpu::BufferUsages::COPY_SRC } else { wgpu::BufferUsages::empty() };
-            lists.push((k, *elem, xs.len(), *written, storage(&encode(*elem, xs)?, usage)));
-        }
+    let (x, y) = groups(count);
+    let initial = buffers::initial(kernel, values, usize::try_from(count).ok()?, usize::try_from(x * y).ok()?)?;
+    let limit = device.limits().max_storage_buffer_binding_size;
+    if initial.iter().any(|b| b.bytes.len() as u64 > limit) {
+        report(&format!("the loop's data is too big for {} in one piece", gpu.name));
+        return None;
     }
-    let mut entries = vec![
-        wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() },
-        wgpu::BindGroupEntry { binding: 1, resource: failed.as_entire_binding() },
-    ];
-    for (i, list) in lists.iter().enumerate() {
-        entries.push(wgpu::BindGroupEntry { binding: u32::try_from(i + 2).ok()?, resource: list.4.as_entire_binding() });
-    }
+    let params = storage(device, &buffers::params(kernel, values, range, count)?, false);
+    let failed = storage(device, &[0u8; 4], true);
+    let id = kernel_id(kernel);
+    let mut kept = gpu.kept.lock().ok()?;
+    let made = upload(device, &kept, id, &initial);
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let (encoder, outs) = encode(device, pipeline, (&params, &failed), &initial, &made, (x, y))?;
+    gpu.queue.submit([encoder.finish()]);
+    if let Some(error) = pollster::block_on(scope.pop()) {
+        report(&format!("{} couldn't run the loop: {error}", gpu.name));
+        kept.clear();
+        return None;
+    }
+    let Some(all) = read_all(device, outs.iter()) else {
+        kept.clear();
+        return None;
+    };
+    let mut all = all.into_iter();
+    let ran = u32::from_le_bytes(all.next()?.get(..4)?.try_into().ok()?) == 0;
+    let results = settle(&mut kept, id, initial, &made, all, ran)?;
+    drop(kept);
+    if !ran {
+        return Some(false);
+    }
+    buffers::apply(kernel, values, results)
+}
+
+fn storage(device: &wgpu::Device, contents: &[u8], read_back: bool) -> wgpu::Buffer {
+    let usage = wgpu::BufferUsages::STORAGE | if read_back { wgpu::BufferUsages::COPY_SRC } else { wgpu::BufferUsages::empty() };
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor { label: None, contents, usage })
+}
+
+/// The GPU buffers for a run: those kept from the last run where the bytes are
+/// the same, new ones for the rest.
+fn upload(device: &wgpu::Device, kept: &HashMap<(u64, usize), Kept>, id: u64, initial: &[buffers::Initial]) -> Vec<wgpu::Buffer> {
+    let reuse = |i: usize, b: &buffers::Initial| kept.get(&(id, i)).filter(|k| keeps(b.part) && k.bytes == b.bytes).map(|k| k.buffer.clone());
+    initial.iter().enumerate().map(|(i, b)| reuse(i, b).unwrap_or_else(|| storage(device, &b.bytes, b.read_back || keeps(b.part)))).collect()
+}
+
+/// Records the run and the copies back: the failure flag first, then each
+/// buffer that is read back.
+fn encode(
+    device: &wgpu::Device,
+    pipeline: &wgpu::ComputePipeline,
+    (params, failed): (&wgpu::Buffer, &wgpu::Buffer),
+    initial: &[buffers::Initial],
+    made: &[wgpu::Buffer],
+    (x, y): (u64, u64),
+) -> Option<(wgpu::CommandEncoder, Vec<wgpu::Buffer>)> {
+    let mut entries = vec![wgpu::BindGroupEntry { binding: 0, resource: params.as_entire_binding() }, wgpu::BindGroupEntry { binding: 1, resource: failed.as_entire_binding() }];
+    for (i, buffer) in made.iter().enumerate() {
+        entries.push(wgpu::BindGroupEntry { binding: u32::try_from(i + 2).ok()?, resource: buffer.as_entire_binding() });
+    }
     let bind = device.create_bind_group(&wgpu::BindGroupDescriptor { label: None, layout: &pipeline.get_bind_group_layout(0), entries: &entries });
-    let groups = u64::from(count).div_ceil(GROUP);
-    let (x, y) = if groups <= MAX_GROUPS { (groups, 1) } else { (MAX_GROUPS, groups.div_ceil(MAX_GROUPS)) };
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
@@ -270,42 +269,79 @@ fn dispatch(gpu: &Gpu, pipeline: &wgpu::ComputePipeline, kernel: &Kernel, values
         pass.dispatch_workgroups(u32::try_from(x).ok()?, u32::try_from(y).ok()?, 1);
     }
     let readback = |size: u64| device.create_buffer(&wgpu::BufferDescriptor { label: None, size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false });
-    let flag = readback(4);
-    encoder.copy_buffer_to_buffer(&failed, 0, &flag, 0, 4);
-    let mut outs = Vec::new();
-    for (k, elem, len, written, buffer) in &lists {
-        if *written {
+    let mut outs = vec![readback(4)];
+    encoder.copy_buffer_to_buffer(failed, 0, &outs[0], 0, 4);
+    for (b, buffer) in initial.iter().zip(made) {
+        if b.read_back {
             let out = readback(buffer.size());
             encoder.copy_buffer_to_buffer(buffer, 0, &out, 0, buffer.size());
-            outs.push((*k, *elem, *len, out));
+            outs.push(out);
         }
     }
-    gpu.queue.submit([encoder.finish()]);
-    if let Some(error) = pollster::block_on(scope.pop()) {
-        report(&format!("{} couldn't run the loop: {error}", gpu.name));
-        return None;
+    Some((encoder, outs))
+}
+
+/// The results to apply, and which buffers to keep: a buffer the loop changed now
+/// holds the bytes read back, unless the loop failed partway and is to run again
+/// on the CPU.
+fn settle(
+    kept: &mut HashMap<(u64, usize), Kept>,
+    id: u64,
+    initial: Vec<buffers::Initial>,
+    made: &[wgpu::Buffer],
+    mut all: impl Iterator<Item = Vec<u8>>,
+    ran: bool,
+) -> Option<Vec<(usize, super::Part, Vec<u8>)>> {
+    let mut results = Vec::new();
+    for (i, (b, buffer)) in initial.into_iter().zip(made).enumerate() {
+        let now = if b.read_back {
+            let bytes = all.next()?;
+            if ran && keeps(b.part) {
+                results.push((b.input, b.part, bytes.clone()));
+            } else if ran {
+                results.push((b.input, b.part, bytes));
+                continue;
+            }
+            Some(bytes).filter(|_| ran)
+        } else {
+            Some(b.bytes)
+        };
+        match now {
+            Some(bytes) if keeps(b.part) => kept.insert((id, i), Kept { bytes, buffer: buffer.clone() }),
+            _ => kept.remove(&(id, i)),
+        };
     }
+    Some(results)
+}
+
+/// Whether a buffer may stay on the GPU between runs: lists and fields, not
+/// reduction results, which start from zero each time.
+fn keeps(part: super::Part) -> bool {
+    matches!(part, super::Part::List | super::Part::Field(_))
+}
+
+/// A number for a kernel, from its source.
+fn kernel_id(kernel: &Kernel) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    kernel.wgsl.hash(&mut h);
+    h.finish()
+}
+
+/// Maps the read-back buffers and copies out their bytes, in order.
+fn read_all<'b>(device: &wgpu::Device, buffers: impl Iterator<Item = &'b wgpu::Buffer> + Clone) -> Option<Vec<Vec<u8>>> {
     let (done, results) = mpsc::channel();
-    for buffer in std::iter::once(&flag).chain(outs.iter().map(|o| &o.3)) {
+    let mut n = 0;
+    for buffer in buffers.clone() {
         let done = done.clone();
         buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
             let _ = done.send(r.is_ok());
         });
+        n += 1;
     }
     device.poll(wgpu::PollType::wait_indefinitely()).ok()?;
-    if !results.try_iter().take(1 + outs.len()).all(|ok| ok) {
+    if !results.try_iter().take(n).all(|ok| ok) {
         return None;
     }
-    let failed_flag = u32::from_le_bytes(flag.slice(..).get_mapped_range().ok()?.get(..4)?.try_into().ok()?);
-    if failed_flag != 0 {
-        return Some(false);
-    }
-    for (k, elem, len, out) in outs {
-        let items = decode(elem, &out.slice(..).get_mapped_range().ok()?, len);
-        match values.get_mut(k) {
-            Some(Value::List(xs)) => *Rc::make_mut(xs) = items,
-            _ => return None,
-        }
-    }
-    Some(true)
+    buffers.map(|b| b.slice(..).get_mapped_range().ok().map(|m| m.to_vec())).collect()
 }

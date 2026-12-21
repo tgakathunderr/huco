@@ -91,8 +91,9 @@ pub(crate) struct Checker<'p> {
 pub fn parse_and_check(src: &str) -> crate::parser::ParseOutput {
     let mut output = crate::parser::parse_source(src);
     if !output.diagnostics.iter().any(|d| !d.is_warning()) {
-        let found = check_program(&output.program, &output.tables, src);
+        let (found, info) = check_program_typed(&output.program, &output.tables, src);
         output.diagnostics.extend(found);
+        output.diagnostics.extend(crate::modules::problems(&output.program, &output.tables, &info, src));
         output.diagnostics.sort_by_key(|d| d.span.start);
     }
     output

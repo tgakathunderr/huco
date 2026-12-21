@@ -5,6 +5,9 @@
 //!   huco test <file>                           run a file's `test` blocks
 //!   huco check [--terse] <file or folder>...   report problems in HUCO files
 //!   huco parse [--terse] <file>                show the syntax tree of a file
+//!   huco format [--check] <file or folder>...  lay files out the standard way
+//!   huco lsp                                   serve editors (Language Server Protocol)
+//!   huco new | add | fetch                     make a project, add and fetch packages
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -32,6 +35,12 @@ Usage:
   huco test <file>                           Run the file's `test` blocks
   huco check [--terse] <file or folder>...   Check HUCO files for problems
   huco parse [--terse] <file>                Show how a file is understood
+  huco format [--check] <file or folder>...  Lay files out the standard way
+  huco lsp                                   Run the language server (for editors)
+  huco new <name>                            Make a project folder with a huco.toml
+  huco add <name> --path <folder>            Add a package from a folder
+  huco add <name> --git <url> [--rev <rev>]  Add a package from a git repository
+  huco fetch                                 Get the project's git packages
   huco --version
 
 --native compiles the program to machine code first (much faster).
@@ -56,23 +65,19 @@ fn main() -> ExitCode {
         paths: args[1..].iter().filter(|a| !a.starts_with("--")).map(PathBuf::from).collect(),
     };
     match command.as_str() {
-        "run" | "test" => {
-            let command = command.clone();
-            let rest = args[1..].to_vec();
-            let worker = std::thread::Builder::new()
-                .stack_size(INTERPRETER_STACK_BYTES)
-                .spawn(move || if command == "run" { run(&rest) } else { test(&rest) });
-            match worker.map(|w| w.join()) {
-                Ok(Ok(code)) => code,
-                _ => {
-                    eprintln!("The interpreter stopped unexpectedly.");
-                    ExitCode::FAILURE
-                }
-            }
-        }
+        "run" | "test" => on_big_stack(command == "run", args[1..].to_vec()),
         "check" => check(&options),
         "build" => build(&args[1..]),
         "parse" => parse(&options),
+        "format" => format(&options, args.iter().any(|a| a == "--check")),
+        "lsp" => match huco::lsp::serve(std::io::stdin().lock(), std::io::stdout().lock()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("huco lsp: {e}");
+                ExitCode::FAILURE
+            }
+        },
+        "new" | "add" | "fetch" => package(command, &args[1..]),
         "--version" | "-V" => {
             println!("huco {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -88,6 +93,31 @@ fn main() -> ExitCode {
     }
 }
 
+/// Runs `huco run` or `huco test` on a thread with room for deep recursion.
+fn on_big_stack(is_run: bool, rest: Vec<String>) -> ExitCode {
+    let worker = std::thread::Builder::new().stack_size(INTERPRETER_STACK_BYTES).spawn(move || if is_run { run(&rest) } else { test(&rest) });
+    match worker.map(|w| w.join()) {
+        Ok(Ok(code)) => code,
+        _ => {
+            eprintln!("The interpreter stopped unexpectedly.");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn package(command: &str, args: &[String]) -> ExitCode {
+    match huco::package::command(command, args) {
+        Ok(lines) => {
+            lines.iter().for_each(|l| println!("{l}"));
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// All `.huco` files under the given paths, in a stable order.
 fn collect_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let mut files = Vec::new();
@@ -96,8 +126,9 @@ fn collect_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
             let entries = std::fs::read_dir(path).map_err(|e| format!("Can't read folder {}: {e}", path.display()))?;
             let mut children: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
             children.sort();
+            let hidden = |c: &PathBuf| c.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
             let nested: Vec<PathBuf> =
-                children.into_iter().filter(|c| c.is_dir() || c.extension().is_some_and(|x| x == "huco")).collect();
+                children.into_iter().filter(|c| !hidden(c) && (c.is_dir() || c.extension().is_some_and(|x| x == "huco"))).collect();
             files.extend(collect_files(&nested)?);
         } else if path.exists() {
             files.push(path.clone());
@@ -108,8 +139,47 @@ fn collect_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     Ok(files)
 }
 
+/// `huco format`: rewrites files in the standard layout, or with `--check`
+/// only says which ones aren't (and fails if any aren't).
+fn format(options: &Options, check_only: bool) -> ExitCode {
+    let files = match collect_files(&options.paths) {
+        Ok(files) if !files.is_empty() => files,
+        Ok(_) => {
+            eprintln!("Tell me which files or folders to format.\n\n{USAGE}");
+            return ExitCode::from(2);
+        }
+        Err(msg) => {
+            eprintln!("{msg}");
+            return ExitCode::from(2);
+        }
+    };
+    let mut failed = false;
+    for file in files {
+        match huco::format::format_file(&file) {
+            Ok((original, formatted)) if original == formatted => {}
+            Ok(_) if check_only => {
+                println!("{} is not formatted", file.display());
+                failed = true;
+            }
+            Ok((_, formatted)) => match std::fs::write(&file, formatted) {
+                Ok(()) => println!("Formatted {}", file.display()),
+                Err(e) => {
+                    eprintln!("Can't write {}: {e}", file.display());
+                    failed = true;
+                }
+            },
+            Err(why) => {
+                eprintln!("{} was not formatted: {why}", file.display());
+                failed = true;
+            }
+        }
+    }
+    if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+/// A program and the modules it uses, joined into one source (see `huco::modules`).
 fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("Can't read {}: {e}", path.display()))
+    huco::modules::load(path)
 }
 
 fn check(options: &Options) -> ExitCode {

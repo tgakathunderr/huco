@@ -1,0 +1,54 @@
+-- A small web service: a to-do list kept in memory, as JSON over HTTP.
+--
+--     huco run main.huco [port] [requests]
+--
+--     GET  /             a page that says what there is
+--     GET  /todos        all to-dos, as JSON
+--     POST /todos        add one: {"title": "Buy milk"}
+--     POST /todos/done   mark one done: /todos/done?id=1
+--
+-- With a number of requests, the service stops after answering that many.
+use json
+use web
+use todos
+
+set port to 8080
+set limit to 0
+for each word in command-line arguments, with position p:
+    if p is 1:
+        set port to word as Integer or else port
+    otherwise:
+        set limit to word as Integer or else limit
+
+set todos to empty list of Todo
+set next-id to 1
+set answered to 0
+set server to web server on port port
+say "Listening on http://127.0.0.1:{port of server}"
+
+while limit is 0 or answered < limit:
+    set request to next request to server
+    add 1 to answered
+    set route to "{method of request} {path of request}"
+    try:
+        if route is "GET /":
+            reply to request with page "<h1>To-do service</h1><p>GET or POST /todos</p>"
+        otherwise if route is "GET /todos":
+            reply to request with json of todos
+        otherwise if route is "POST /todos":
+            let todo be todo from body of request with id next-id
+            add todo to todos
+            add 1 to next-id
+            reply to request with json of todo
+        otherwise if route is "POST /todos/done":
+            let wanted be (item "id" of query of request or else "") as Integer or else 0
+            set found to position of todo wanted in todos
+            if found is nothing:
+                reply to request with status 404 and "There is no to-do {wanted}."
+            otherwise:
+                set done of item found of todos to true
+                reply to request with json of item found of todos
+        otherwise:
+            reply to request with status 404 and "Nothing is at {path of request}."
+    if it fails with problem:
+        reply to request with status 400 and problem

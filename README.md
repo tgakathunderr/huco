@@ -72,6 +72,11 @@ Then run a program:
 | `huco test <file>` | Run the file's `test` blocks |
 | `huco check [--terse] <file or folder>...` | Check files for problems without running them |
 | `huco parse [--terse] <file>` | Show how a file is understood |
+| `huco format [--check] <file or folder>...` | Lay files out the standard way, or list those that aren't |
+| `huco lsp` | Run the language server, for editors |
+| `huco new <name>` | Make a project folder with a `huco.toml` |
+| `huco add <name> --path <folder>` or `--git <url> [--rev <rev>]` | Add a package to the project |
+| `huco fetch` | Get the project's git packages, at the commits in `huco.lock` |
 
 Set `HUCO_SEED` to a number to make `random number from … to …` repeatable.
 
@@ -84,8 +89,8 @@ Set `HUCO_SEED` to a number to make `random number from … to …` repeatable.
 | 2. Types | Type inference, records, lists and maps, errors explained in English | Done |
 | 3. Native code | MIR, Cranelift JIT, reference-counted runtime | Done |
 | 4. LLVM release backend | Optimizations, within about 1.2x of C | Backend done; at the goal on 2 of 5 benchmarks (see [Speed](#speed)) |
-| 5. GPU support | `on the graphics card` loops through `wgpu`, checked, with a CPU fallback | Loops done (see [On the graphics card](#on-the-graphics-card)); GPU list phrases and keeping data on the GPU remain |
-| 6. Tooling | Language server, formatter, packages, standard library | Planned |
+| 5. GPU support | `on the graphics card` loops through `wgpu`, checked, with a CPU fallback | Done on Intel: 14x to 200x faster than the CPU on the three benchmarks, same results ([details](#on-the-graphics-card)); NVIDIA and AMD not yet tested |
+| 6. Tooling | Language server, formatter, packages, standard library (files, HTTP, JSON) | Done: [a web service in HUCO](#a-web-service-in-huco) |
 
 All 30 example programs run natively with exactly the interpreter's output, and failures report the same line and message. Programs made by `huco build` behave exactly like `huco run --native`.
 
@@ -144,27 +149,70 @@ on the graphics card, for each i from 1 to limit:
 
 HUCO checks the loop before the program runs: it may change only its own variables and its own item of a list, and use numbers, Booleans and lists of them; anything else is explained as error E0218. The loop is translated to a WGSL compute kernel and run through [`wgpu`](https://wgpu.rs) (Vulkan, DirectX 12 or Metal). Overflow and division by zero still fail exactly as on the CPU.
 
+A loop may also add to a number made outside it (`add n to total`), or keep the larger or smaller of it and a value (`set best to larger of best and x`); the GPU combines the iterations' parts, and the result is what the loop gives on the CPU. A loop may go through a list of records (`for each body in bodies`), reading any of their number fields and changing its own item's fields, and may contain ordinary inner loops, including over the whole list. Lists the GPU has already seen, unchanged since, stay on the GPU between loops.
+
 When there is no GPU, or the GPU lacks the 64-bit numbers the loop uses, or an iteration fails, the loop runs on the CPU instead, with the same results and the same failure messages. Set `HUCO_GPU=report` to see where each loop ran, and `HUCO_GPU=off` to always use the CPU.
 
-`benchmarks/gpu-collatz.huco` (the loop above, then a total on the CPU), built with `huco build`, on an Intel Iris Xe laptop GPU:
+For decimals on any GPU, use `Single`, a 32-bit decimal (about 7 digits). A program gets one only by asking (`set zx (Single) to 0`, `x as Single`), and it can't be mixed with Integers or Decimals by accident. Every Single operation is rounded to 32 bits, so the interpreter, native code and the GPU give the same results (but see n-body below).
 
-| Numbers | GPU | CPU (`HUCO_GPU=off`) |
-|---|---|---|
-| 1 million | 0.72 s | 0.50 s |
-| 5 million | 1.0 s | 1.7 s |
-| 20 million | 3.1 s | 6.9 s |
+Phase 5's goal is a Mandelbrot render, an n-body simulation and a matrix multiply at least 10x faster on the GPU than on the CPU on large inputs. Each benchmark times its GPU loops; the CPU column is the same program with `HUCO_GPU=off`. Both run with `huco run --native` on an Intel Iris Xe laptop GPU (Vulkan) and its CPU, one thread:
 
-Opening the GPU costs about 0.2 s per run, so only large loops gain. This GPU has no 64-bit Decimals, so loops on Decimals run on the CPU here; they run on the GPU where the device has them (most desktop NVIDIA and AMD GPUs).
+| Benchmark | Size | GPU | CPU | GPU speed-up | Results |
+|---|---|---|---|---|---|
+| `gpu-mandelbrot.huco` (Single, up to 200 steps a point) | 8000 × 8000 | 0.89 s | 12.7 s | 14x | identical |
+| `gpu-nbody.huco` (Single, list of records, 10 steps) | 4000 bodies | 0.34 s | 68 s | 200x | the same to 9 digits (below) |
+| `gpu-matmul.huco` (Integer) | 1024 × 1024 | 0.99 s | 92 s | 93x | identical |
+| | 512 × 512 | 0.60 s | 9.6 s | 16x | identical |
 
-For decimals on any GPU, use `Single`, a 32-bit decimal (about 7 digits). A program gets one only by asking (`set zx (Single) to 0`, `x as Single`), and it can't be mixed with Integers or Decimals by accident. Every Single operation is rounded to 32 bits, so the interpreter, native code and the GPU give the same results. `benchmarks/gpu-mandelbrot.huco` (one GPU thread per point, up to 200 steps), on the same GPU, best of 3:
+- The GPU times include opening the GPU (about 0.2 s), so small inputs are faster on the CPU: Mandelbrot at 1000 × 1000 takes 0.25 s on the GPU and 0.13 s on the CPU.
+- The CPU column is HUCO's own native code on one thread, which is slow on n-body's inner loop (about 200 ns for each pair of bodies); a tuned, multithreaded CPU version would make the n-body and matrix-multiply ratios much smaller.
+- n-body's result differs in the last digit (0.0006020329 on the GPU, 0.00060203293 on the CPU), because GPUs may compute a Single division or square root up to 2.5 units in the last place off (the Vulkan rules allow it). Every other result is identical.
+- **Only an Intel GPU was tested.** The goal asks for NVIDIA and AMD too. `wgpu` runs the same kernels through Vulkan, DirectX 12 or Metal on all three, but HUCO has not yet been run on NVIDIA or AMD hardware, so this part of Phase 5 is unverified.
+- This GPU has no 64-bit Decimals, so loops on Decimals run on the CPU here; they run on the GPU where the device has them (most desktop NVIDIA and AMD GPUs).
 
-| Points | GPU | CPU | The steps alone: GPU | CPU |
-|---|---|---|---|---|
-| 1000 × 1000 | 0.45 s | 0.30 s | 0.03 s | 0.11 s |
-| 2000 × 2000 | 0.78 s | 0.91 s | 0.04 s | 0.41 s |
-| 4000 × 4000 | 2.1 s | 3.1 s | 0.22 s | 1.5 s |
+## A web service in HUCO
 
-"The steps alone" subtracts a run of the same program without the steps. Most of the rest is filling and summing the 16-million-item list on the CPU, and copying it to and from the GPU.
+[`examples/todo-service/`](examples/todo-service/) is a to-do list kept in memory and served as JSON over HTTP: a project (`huco.toml`) with the service in `main.huco` and the list in a module of its own (`todos.huco`). Its main loop:
+
+```huco
+use json
+use web
+use todos
+
+set server to web server on port 8080
+while limit is 0 or answered < limit:
+    set request to next request to server
+    set route to "{method of request} {path of request}"
+    try:
+        if route is "GET /todos":
+            reply to request with json of todos
+        otherwise if route is "POST /todos":
+            let todo be todo from body of request with id next-id
+            add todo to todos
+            reply to request with json of todo
+        otherwise:
+            reply to request with status 404 and "Nothing is at {path of request}."
+    if it fails with problem:
+        reply to request with status 400 and problem
+```
+
+```powershell
+cd examples\todo-service
+..\..\compiler\target\release\huco run main.huco
+```
+
+```powershell
+curl.exe -X POST -d '{\"title\": \"Buy milk\"}' http://127.0.0.1:8080/todos
+```
+
+It runs the same way interpreted, with `--native`, and built with `huco build`; the tests send it real requests both ways. The standard library and tools are described in [spec/07-library.md](spec/07-library.md):
+
+- `use json`: `json from`, `json text of` any value, and the `Json` choice type to take JSON apart;
+- `use web`: an HTTP/1.1 server (`web server on port`, `next request to`, `reply to … with …`) and client (`contents of url`, `response to posting … to url`);
+- files and folders, in the prelude;
+- `huco new`, `huco add` and `huco fetch` for projects and packages (from folders or git, with a lock file);
+- `huco format` for the one standard layout;
+- `huco lsp`, a language server: problems as you type, hover, completion, go to definition and formatting.
 
 ## Repository
 
@@ -172,7 +220,8 @@ For decimals on any GPU, use `Single`, a 32-bit decimal (about 7 digits). A prog
 |---|---|
 | [`spec/`](spec/) | The language specification and the 30 example programs. Where the spec and the research differ, the spec wins. |
 | [`research/`](research/HUCO_Research.md) | Design rationale, related languages, the roadmap and its risks |
-| [`compiler/`](compiler/) | The `huco` tool: lexer, parser, type checker, interpreter and native backend |
+| [`compiler/`](compiler/) | The `huco` tool: lexer, parser, type checker, interpreter, native and GPU backends, standard library, formatter, language server and package manager |
 | [`benchmarks/`](benchmarks/) | Benchmark programs in HUCO, their Rust references, and the runner |
+| [`examples/`](examples/) | Larger programs: the to-do web service |
 
-The compiler's tests run with `cargo test` in `compiler/`. They cover parsing, type errors, the interpreter, native code matching the interpreter on edge cases, and built programs matching native runs (skipped where clang is missing).
+The compiler's tests run with `cargo test` in `compiler/`. They cover parsing, type errors, the interpreter, native code matching the interpreter on edge cases, built programs matching native runs (skipped where clang is missing), GPU kernels, the web service answering real requests, the formatter, the language server and packages.

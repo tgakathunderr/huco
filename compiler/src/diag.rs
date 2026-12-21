@@ -61,9 +61,33 @@ fn floor_char_boundary(src: &str, mut i: usize) -> usize {
     i
 }
 
+/// For a source joined from several files (see `modules`): the file `at` is in
+/// (`main` before the first marker), and where that file's text starts and ends.
+pub fn region(src: &str, main: &str, at: usize) -> (String, usize, usize) {
+    let marker = format!("\n{}", crate::modules::MARKER);
+    let at = floor_char_boundary(src, at.min(src.len()));
+    let Some(i) = src[..at].rfind(&marker) else {
+        return (main.to_string(), 0, src.find(&marker).unwrap_or(src.len()));
+    };
+    let label_start = i + marker.len();
+    let label_end = src[label_start..].find('\n').map_or(src.len(), |j| label_start + j);
+    let start = (label_end + 1).min(src.len());
+    let end = src[start..].find(&marker).map_or(src.len(), |j| start + j);
+    (src[label_start..label_end].trim_end_matches('\r').to_string(), start, end)
+}
+
+/// A span of a joined source as the file it is in, that file's text, and the span within it.
+pub fn in_file<'s>(src: &'s str, main: &str, span: Span) -> (String, &'s str, Span) {
+    let (file, start, end) = region(src, main, span.start);
+    let local = Span::new(span.start.saturating_sub(start), span.end.saturating_sub(start).min(end - start));
+    (file, &src[start..end], local)
+}
+
 /// Formats a diagnostic. The default style quotes the source line; `terse` gives one line.
 pub fn render(d: &Diagnostic, file: &str, src: &str, terse: bool) -> String {
-    let loc = locate(src, d.span);
+    let (file, src, span) = in_file(src, file, d.span);
+    let file = file.as_str();
+    let loc = locate(src, span);
     let kind = if d.is_warning() { "warning" } else { "error" };
     if terse {
         let mut s = format!("{file}:{}:{}: {kind}[{}]: {}", loc.line, loc.col, d.code, d.message);

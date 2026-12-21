@@ -13,14 +13,17 @@
 //! caller runs the loop on the CPU as an ordinary loop. A failure is therefore
 //! reported exactly as it always is, and results never depend on the GPU.
 
+mod buffers;
 mod device;
 mod names;
+mod records;
+mod reduce;
 mod texpr;
 mod translate;
 
 use std::collections::HashMap;
 
-use crate::ast::{Item, Program, Stmt, StmtKind};
+use crate::ast::{Item, Program, RecordDef, Stmt, StmtKind};
 use crate::check::TypeInfo;
 use crate::diag::Diagnostic;
 use crate::parser::Tables;
@@ -48,6 +51,77 @@ pub enum InputKind {
     Scalar(Elem),
     /// A list made outside the loop; `written` when the loop sets its items.
     List { elem: Elem, written: bool },
+    /// A list of records made outside the loop: one buffer for each field the
+    /// loop uses.
+    Records { fields: Vec<RecordField> },
+    /// A variable made outside the loop that its iterations add to, or keep the
+    /// larger or smaller of (see `reduce`).
+    Reduce { elem: Elem, op: ReduceOp },
+}
+
+impl InputKind {
+    /// Whether running the loop changes the variable.
+    pub fn is_written(&self) -> bool {
+        match self {
+            InputKind::Scalar(_) => false,
+            InputKind::List { written, .. } => *written,
+            InputKind::Records { fields } => fields.iter().any(|f| f.written),
+            InputKind::Reduce { .. } => true,
+        }
+    }
+}
+
+/// A field of the records of a list, as the GPU keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RecordField {
+    pub name: String,
+    /// Its position among the record type's fields.
+    pub position: usize,
+    pub elem: Elem,
+    pub written: bool,
+}
+
+/// How the iterations of a loop change a variable made outside it. Each is worked
+/// out so the result is exactly what the loop gives on the CPU, in order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReduceOp {
+    /// `add … to v` and `subtract … from v`, on an Integer.
+    Add,
+    /// `set v to larger of v and …` (`old_first`) or `larger of … and v`.
+    Larger { old_first: bool },
+    /// `set v to smaller of v and …` (`old_first`) or `smaller of … and v`.
+    Smaller { old_first: bool },
+}
+
+/// One buffer of a kernel, after the parameters and the failure flag, in binding
+/// order: the host and the kernel source both follow this list.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    /// A list's items.
+    List,
+    /// One field of a list of records (index into its `fields`).
+    Field(usize),
+    /// Per workgroup: an Integer sum, its largest and its smallest running total.
+    Sums,
+    /// Per workgroup (Integers) or per iteration: the value it gave.
+    Values,
+    /// Per workgroup or per iteration: whether it gave a value.
+    Flags,
+}
+
+/// The buffers of a kernel's inputs, in binding order: (input index, part).
+pub fn parts(inputs: &[Input]) -> Vec<(usize, Part)> {
+    let mut out = Vec::new();
+    for (k, input) in inputs.iter().enumerate() {
+        match &input.kind {
+            InputKind::Scalar(_) => {}
+            InputKind::List { .. } => out.push((k, Part::List)),
+            InputKind::Records { fields } => out.extend((0..fields.len()).map(|f| (k, Part::Field(f)))),
+            InputKind::Reduce { elem, op } if *op == ReduceOp::Add && reduce::per_group(*elem) => out.push((k, Part::Sums)),
+            InputKind::Reduce { .. } => out.extend([(k, Part::Values), (k, Part::Flags)]),
+        }
+    }
+    out
 }
 
 /// A variable from outside the loop that the kernel uses.
@@ -89,13 +163,21 @@ pub fn kernel_for<'k>(kernels: &'k Kernels, stmt: &Stmt) -> Option<&'k Kernel> {
 /// Translates every GPU loop of a checked program. Gives the kernels, and the
 /// reasons for any loop that can't run on the graphics card.
 pub fn kernels(program: &Program, tables: &Tables, info: &TypeInfo) -> (Kernels, Vec<Diagnostic>) {
+    let records: HashMap<&str, &RecordDef> = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Record(def) => Some((def.name.name.as_str(), def)),
+            _ => None,
+        })
+        .collect();
     let mut kernels = Kernels::new();
     let mut problems = Vec::new();
     let mut visit = |stmt: &Stmt| {
         let StmtKind::OnGpu(block) = &stmt.kind else { return };
         let Some(inner) = block.first() else { return };
         let outer = info.gpu_outer.get(&(stmt.span.start, stmt.span.end));
-        match translate::translate(inner, tables, info, outer.map_or(&[][..], Vec::as_slice)) {
+        match translate::translate(inner, tables, info, outer.map_or(&[][..], Vec::as_slice), &records) {
             Ok(kernel) => {
                 kernels.insert((stmt.span.start, stmt.span.end), kernel);
             }

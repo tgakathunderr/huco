@@ -1,0 +1,23 @@
+-- JSON in and out: the same results in the interpreter and in native code.
+use json
+
+a Point has:
+    an x (Integer)
+    a label (Text)
+
+let j be json from "{{\"name\": \"Ann\", \"age\": 36.5, \"tags\": [\"a\", \"b\"], \"none\": null}}"
+say text of json (member "name" of j)
+say number of json (member "age" of j)
+say length of entries of json (member "tags" of j)
+say member "none" of j is null
+say member "missing" of j is null
+say json text of j
+say json text of a list of (a new Point with x 1 and label "quote \" and\nline"), (a new Point with x -2 and label "")
+set ages to empty map from Text to Integer
+set item "Ada" of ages to 36
+say json text of ages
+try:
+    let broken be json from "[1, 2"
+    say "not reached"
+if it fails with problem:
+    say "caught: {problem}"

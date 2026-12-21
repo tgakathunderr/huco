@@ -97,6 +97,9 @@ Searching text uses the core operator: `t contains "abc"`. Suffix *value* phrase
 | `append content (Text) to file path (Text)` | statement | creates if missing |
 | `file path (Text) exists` | predicate (word-first) | |
 | `delete file path (Text)` | statement | fails if missing |
+| `files in folder path (Text)` | value → list of Text | the names of the files in it, sorted; fails if missing |
+| `folder path (Text) exists` | predicate (word-first) | |
+| `make folder path (Text)` | statement | makes the folders on the way too |
 
 ### Time
 

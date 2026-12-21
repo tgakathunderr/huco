@@ -85,7 +85,7 @@ fn refuses_text() {
 
 #[test]
 fn refuses_changing_outside_variables_and_other_items() {
-    let m = refused("let xs be a list of 1, 2\nset total to 0\non the graphics card, for each x in xs:\n    add x to total\n");
+    let m = refused("let xs be a list of 1, 2\nset total to 0\non the graphics card, for each x in xs:\n    set total to x\n");
     assert!(m.contains("total"), "{m}");
     let m = refused("set xs to a list of 1, 2\non the graphics card, for each x in xs, with position p:\n    set item 1 of xs to x\n");
     assert!(m.contains("own item"), "{m}");
@@ -137,4 +137,58 @@ fn single_mixed_with_decimal_is_refused_by_the_checker() {
     let parsed = crate::parser::parse_source(src);
     let (problems, _) = crate::check::check_program_typed(&parsed.program, &parsed.tables, src);
     assert_eq!(problems.first().map(|p| p.code), Some("E0202"));
+}
+
+#[test]
+fn integer_total_is_a_workgroup_reduction() {
+    let k = kernel(
+        "let xs be a list of 1, 2 and 3\nset total to 10\nset best to 0\n\
+         on the graphics card, for each x in xs:\n    add x * x to total\n    subtract 1 from total\n    set best to larger of best and x\n",
+    );
+    assert_eq!(k.inputs[1].kind, InputKind::Reduce { elem: Elem::Int, op: ReduceOp::Add });
+    assert_eq!(k.inputs[2].kind, InputKind::Reduce { elem: Elem::Int, op: ReduceOp::Larger { old_first: true } });
+    assert!(k.wgsl.contains("workgroupBarrier"));
+}
+
+#[test]
+fn decimal_total_keeps_one_value_per_iteration() {
+    let k = kernel("let xs be a list of 1.5, 2.5\nset total to 0.0\non the graphics card, for each x in xs:\n    add x / 2 to total\n");
+    assert_eq!(k.inputs[1].kind, InputKind::Reduce { elem: Elem::Dec, op: ReduceOp::Add });
+    assert!(!k.wgsl.contains("workgroupBarrier"));
+}
+
+#[test]
+fn decimal_total_changed_twice_is_refused() {
+    let m = refused("let xs be a list of 1.5, 2.5\nset total to 0.0\non the graphics card, for each x in xs:\n    add x to total\n    add x to total\n");
+    assert!(m.contains("only once"), "{m}");
+}
+
+#[test]
+fn reading_a_total_is_refused() {
+    let m = refused("let xs be a list of 1, 2\nset total to 0\nset ys to a list of 0, 0\non the graphics card, for each x in xs, with position p:\n    add x to total\n    set item p of ys to total\n");
+    assert!(m.contains("both change"), "{m}");
+}
+
+const BODIES: &str = "a Body has:\n    a name (Text)\n    an x (Decimal)\n    a v (Decimal)\n\
+    set bodies to a list of a new Body with name \"a\" and x 1.0 and v 0.0, a new Body with name \"b\" and x 3.0 and v 0.0\n";
+
+#[test]
+fn records_keep_one_buffer_per_used_field() {
+    let k = kernel(&format!(
+        "{BODIES}on the graphics card, for each b in bodies, with position p:\n    set f to 0.0\n    for each o in bodies:\n        set f to f + (x of o - x of b)\n    add f to v of item p of bodies\n"
+    ));
+    let InputKind::Records { fields } = &k.inputs[0].kind else { panic!("{:?}", k.inputs) };
+    assert_eq!(fields.iter().map(|f| (f.name.as_str(), f.position, f.written)).collect::<Vec<_>>(), [("x", 1, false), ("v", 2, true)]);
+}
+
+#[test]
+fn reading_a_changed_field_of_another_item_is_refused() {
+    let m = refused(&format!("{BODIES}on the graphics card, for each b in bodies, with position p:\n    set x of item p of bodies to x of item 1 of bodies\n"));
+    assert!(m.contains("its own item"), "{m}");
+}
+
+#[test]
+fn text_fields_are_refused() {
+    let m = refused(&format!("{BODIES}set n to 0\non the graphics card, for each b in bodies:\n    if name of b is \"a\":\n        add 1 to n\n"));
+    assert!(m.contains("Text") || m.contains("not a number"), "{m}");
 }

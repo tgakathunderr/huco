@@ -5,6 +5,8 @@
 //! accept behave as the spec says; some programs it will reject still run here.
 
 pub(crate) mod builtins;
+pub(crate) mod json;
+pub(crate) mod web;
 mod call;
 mod env;
 pub(crate) mod eval;
@@ -100,20 +102,36 @@ pub struct Interpreter<'p> {
     /// The kernel of each GPU loop (see `crate::gpu`).
     pub(crate) gpu: crate::gpu::Kernels,
     /// The number literals the checker made Singles (by span).
-    pub(crate) singles: HashSet<(usize, usize)>,
+    pub(crate) literals: Literals,
 }
 
-/// What running needs from the type checker, which only GPU loops and Singles do:
-/// the kernels of GPU loops, and which number literals are Singles.
-fn checked_extras(program: &Program, tables: &Tables, src: &str) -> (crate::gpu::Kernels, HashSet<(usize, usize)>) {
-    let gpu = crate::gpu::has_gpu_loops(program);
-    if !gpu && !src.contains("Single") {
-        return Default::default();
-    }
+/// What running needs from the type checker: the kernels of GPU loops, and the
+/// number literals whose type isn't the one they are written as (`1` used as a
+/// Decimal, `0.5` or `1` used as a Single), so values match the checked types.
+fn checked_extras(program: &Program, tables: &Tables, src: &str) -> (crate::gpu::Kernels, Literals) {
+    use crate::check::types::Ty;
     let (_, info) = crate::check::check_program_typed(program, tables, src);
-    let singles = info.exprs.iter().filter(|(_, t)| **t == crate::check::types::Ty::Single).map(|(&span, _)| span).collect();
-    let kernels = if gpu { crate::gpu::kernels(program, tables, &info).0 } else { crate::gpu::Kernels::new() };
-    (kernels, singles)
+    let mut literals = Literals::default();
+    for (&span, ty) in &info.exprs {
+        match ty {
+            Ty::Single => {
+                literals.singles.insert(span);
+            }
+            Ty::Dec => {
+                literals.decimals.insert(span);
+            }
+            _ => {}
+        }
+    }
+    let kernels = if crate::gpu::has_gpu_loops(program) { crate::gpu::kernels(program, tables, &info).0 } else { crate::gpu::Kernels::new() };
+    (kernels, literals)
+}
+
+/// The spans of expressions typed Single, and of those typed Decimal.
+#[derive(Default)]
+pub(crate) struct Literals {
+    pub singles: HashSet<(usize, usize)>,
+    pub decimals: HashSet<(usize, usize)>,
 }
 
 impl<'p> Interpreter<'p> {
@@ -125,7 +143,7 @@ impl<'p> Interpreter<'p> {
         input: &'p mut dyn BufRead,
         options: RunOptions,
     ) -> Self {
-        let (gpu, singles) = checked_extras(program, tables, src);
+        let (gpu, literals) = checked_extras(program, tables, src);
         let mut interp = Self {
             tables,
             src,
@@ -140,7 +158,7 @@ impl<'p> Interpreter<'p> {
             args: options.args,
             depth: 0,
             gpu,
-            singles,
+            literals,
         };
         interp.register(program);
         interp
@@ -233,7 +251,8 @@ impl<'p> Interpreter<'p> {
 
 /// Formats an uncaught failure (spec/06-errors.md §6.1).
 pub fn render_failure(f: &Failure, file: &str, src: &str) -> String {
-    let start = f.span.start.min(src.len());
+    let (file, src, span) = crate::diag::in_file(src, file, f.span);
+    let start = span.start.min(src.len());
     let line_start = src[..start].rfind('\n').map_or(0, |i| i + 1);
     let line_end = src[start..].find('\n').map_or(src.len(), |i| start + i);
     let line = src[..start].matches('\n').count() + 1;

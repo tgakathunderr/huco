@@ -330,7 +330,7 @@ impl<'p> Interpreter<'p> {
             return Ok(false);
         }
         for (input, value) in kernel.inputs.iter().zip(values) {
-            if matches!(input.kind, crate::gpu::InputKind::List { written: true, .. }) {
+            if input.kind.is_written() {
                 if let Some(var) = self.env.get_mut(&input.name) {
                     var.value = value;
                 }

@@ -12,11 +12,12 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use super::{Elem, Input, InputKind, Kernel, Shape};
-use crate::ast::{Block, Expr, ExprKind, Place, Stmt, StmtKind};
+use crate::ast::{Block, Expr, ExprKind, Ident, Place, RecordDef, Stmt, StmtKind};
 use crate::check::types::Ty;
 use crate::check::TypeInfo;
 use crate::diag::Diagnostic;
 use crate::parser::Tables;
+use crate::token::Span;
 
 pub(super) type R<T> = Result<T, Diagnostic>;
 
@@ -30,6 +31,9 @@ pub(super) fn refuse<T>(message: impl Into<String>, span: crate::token::Span) ->
 pub(super) struct Var {
     pub wgsl: String,
     pub elem: Elem,
+    /// For the item of a loop through a list of records: that list's input, and
+    /// whether the item is this iteration's own. `wgsl` is then its index (a `u32`).
+    pub record: Option<(usize, bool)>,
 }
 
 pub(super) struct Tx<'a> {
@@ -37,6 +41,12 @@ pub(super) struct Tx<'a> {
     pub info: &'a TypeInfo,
     /// The types of the variables from outside the loop it mentions.
     pub outer: HashMap<&'a str, &'a Ty>,
+    /// The program's record types, by name.
+    pub records: &'a HashMap<&'a str, &'a RecordDef>,
+    /// The record type of each list-of-records input.
+    pub record_of: HashMap<usize, &'a RecordDef>,
+    /// The reduction inputs already changed once (see `reduce`).
+    pub reduced: Vec<usize>,
     pub inputs: Vec<Input>,
     /// Variables made inside the loop, innermost scope last.
     pub scopes: Vec<HashMap<String, Var>>,
@@ -54,17 +64,21 @@ pub(super) struct Tx<'a> {
     pub float64: bool,
     /// Whether Singles are used, so their helpers are needed.
     pub single: bool,
-    /// Lists read at a position other than the iteration's own: such a list
-    /// must not also be written, or iterations would see each other's work.
-    pub shared_reads: Vec<(usize, crate::token::Span)>,
+    /// Lists (and fields of lists of records) read at a position other than the
+    /// iteration's own: such a list or field must not also be written, or
+    /// iterations would see each other's work.
+    pub shared_reads: Vec<(usize, Option<usize>, crate::token::Span)>,
 }
 
 /// Translates the loop inside an `on the graphics card` statement.
-pub(super) fn translate(stmt: &Stmt, tables: &Tables, info: &TypeInfo, outer: &[(String, Ty)]) -> R<Kernel> {
+pub(super) fn translate<'a>(stmt: &Stmt, tables: &'a Tables, info: &'a TypeInfo, outer: &'a [(String, Ty)], records: &'a HashMap<&'a str, &'a RecordDef>) -> R<Kernel> {
     let mut tx = Tx {
         tables,
         info,
         outer: outer.iter().map(|(n, t)| (n.as_str(), t)).collect(),
+        records,
+        record_of: HashMap::new(),
+        reduced: Vec::new(),
         inputs: Vec::new(),
         scopes: vec![HashMap::new()],
         own: None,
@@ -83,10 +97,19 @@ pub(super) fn translate(stmt: &Stmt, tables: &Tables, info: &TypeInfo, outer: &[
             let ExprKind::Name(list) = &iter.kind else {
                 return refuse("A loop on the graphics card goes through a list variable made before it.", iter.span);
             };
-            let (k, elem) = tx.list_input(list, iter.span)?;
-            let item = tx.declare(&var.name, elem);
-            let load = tx.load_item(k, elem, "index");
-            tx.line(&format!("let {item} = {load};"));
+            let k = match tx.record_list(list, iter.span)? {
+                Some(k) => {
+                    tx.declare_record(&var.name, k, "index", true);
+                    k
+                }
+                None => {
+                    let (k, elem) = tx.list_input(list, iter.span)?;
+                    let item = tx.declare(&var.name, elem);
+                    let load = tx.load_item(k, elem, "index");
+                    tx.line(&format!("let {item} = {load};"));
+                    k
+                }
+            };
             if let Some(p) = position {
                 let pos = tx.declare(&p.name, Elem::Int);
                 tx.line(&format!("let {pos} = i64(index) + 1li;"));
@@ -108,10 +131,17 @@ pub(super) fn translate(stmt: &Stmt, tables: &Tables, info: &TypeInfo, outer: &[
     };
     tx.int64 |= shape == Shape::Range || tx.own.is_some();
     tx.block(body)?;
-    for &(k, span) in &tx.shared_reads {
-        if matches!(tx.inputs[k].kind, InputKind::List { written: true, .. }) {
-            let name = &tx.inputs[k].name;
-            return refuse(format!("This loop changes `{name}`, so it can only read its own item of it: other iterations change the rest at the same time."), span);
+    for &(k, field, span) in &tx.shared_reads {
+        let name = &tx.inputs[k].name;
+        match (&tx.inputs[k].kind, field) {
+            (InputKind::List { written: true, .. }, _) => {
+                return refuse(format!("This loop changes `{name}`, so it can only read its own item of it: other iterations change the rest at the same time."), span);
+            }
+            (InputKind::Records { fields }, Some(f)) if fields[f].written => {
+                let field = &fields[f].name;
+                return refuse(format!("This loop changes `{field}` of the items of `{name}`, so it can only read the `{field}` of its own item: other iterations change the rest at the same time."), span);
+            }
+            _ => {}
         }
     }
     let wgsl = super::texpr::kernel_source(&tx, &shape);
@@ -133,7 +163,7 @@ impl<'a> Tx<'a> {
         let wgsl = self.fresh();
         self.note(elem);
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), Var { wgsl: wgsl.clone(), elem });
+            scope.insert(name.to_string(), Var { wgsl: wgsl.clone(), elem, record: None });
         }
         wgsl
     }
@@ -144,6 +174,13 @@ impl<'a> Tx<'a> {
             Elem::Dec => self.float64 = true,
             Elem::Single => self.single = true,
             Elem::Bool => {}
+        }
+    }
+
+    /// The item of a loop through list of records `k`, at WGSL index `at`.
+    pub fn declare_record(&mut self, name: &str, k: usize, at: &str, own: bool) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), Var { wgsl: at.to_string(), elem: Elem::Int, record: Some((k, own)) });
         }
     }
 
@@ -169,7 +206,8 @@ impl<'a> Tx<'a> {
         if let Some(k) = self.inputs.iter().position(|i| i.name == name) {
             return match self.inputs[k].kind {
                 InputKind::List { elem, .. } => Ok((k, elem)),
-                InputKind::Scalar(_) => refuse(format!("`{name}` is not a list."), span),
+                InputKind::Records { .. } => refuse(format!("`{name}` is a list of records: use the fields of its items."), span),
+                InputKind::Scalar(_) | InputKind::Reduce { .. } => refuse(format!("`{name}` is not a list."), span),
             };
         }
         let Some(&ty) = self.outer.get(name) else {
@@ -206,29 +244,43 @@ impl<'a> Tx<'a> {
         result
     }
 
-    fn stmt(&mut self, stmt: &Stmt) -> R<()> {
-        match &stmt.kind {
-            StmtKind::Let { name, value, .. } => {
-                let ty = self.info.var(name.span).cloned().unwrap_or(Ty::Error);
-                let elem = self.elem_of(&ty, name.span)?;
-                let v = self.expr_as(value, elem)?;
-                let w = self.declare(&name.name, elem);
-                self.line(&format!("var {w} = {v};"));
-                Ok(())
+    /// `let` (always typed by the checker) or a `set` that makes a variable.
+    fn new_variable(&mut self, name: &str, span: Span, value: &Expr, typed: bool) -> R<()> {
+        let ty = self.info.var(span).cloned().or_else(|| typed.then_some(Ty::Error));
+        let (v, elem) = match ty {
+            Some(ty) => {
+                let elem = self.elem_of(&ty, span)?;
+                (self.expr_as(value, elem)?, elem)
             }
+            None => self.expr(value)?,
+        };
+        let w = self.declare(name, elem);
+        self.line(&format!("var {w} = {v};"));
+        Ok(())
+    }
+
+    fn while_(&mut self, cond: &Expr, body: &Block) -> R<()> {
+        let c = self.expr_as(cond, Elem::Bool)?;
+        self.line(&format!("loop {{\n{}    if (!({c}) || atomicLoad(&failed) != 0u) {{ break; }}", "    ".repeat(self.depth)));
+        self.loop_body(body)
+    }
+
+    fn repeat(&mut self, count: &Expr, body: &Block) -> R<()> {
+        let n = self.expr_as(count, Elem::Int)?;
+        let c = self.fresh();
+        self.line(&format!("for (var {c} = 0li; {c} < {n} && atomicLoad(&failed) == 0u; {c} = {c} + 1li) {{"));
+        self.loop_body(body)
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) -> R<()> {
+        if self.reduction(stmt)? {
+            return Ok(());
+        }
+        match &stmt.kind {
+            StmtKind::Let { name, value, .. } => self.new_variable(&name.name, name.span, value, true),
             StmtKind::Set { place: Place::Name(id), value, .. } if self.local(&id.name).is_none() && !self.outer.contains_key(id.name.as_str()) => {
                 // `set` makes a new variable of this iteration's own.
-                let ty = self.info.var(id.span).cloned();
-                let (v, elem) = match ty {
-                    Some(ty) => {
-                        let elem = self.elem_of(&ty, id.span)?;
-                        (self.expr_as(value, elem)?, elem)
-                    }
-                    None => self.expr(value)?,
-                };
-                let w = self.declare(&id.name, elem);
-                self.line(&format!("var {w} = {v};"));
-                Ok(())
+                self.new_variable(&id.name, id.span, value, false)
             }
             StmtKind::Set { place, value, .. } => {
                 let (target, elem) = self.target(place, stmt)?;
@@ -241,24 +293,12 @@ impl<'a> Tx<'a> {
             StmtKind::Multiply { target, by } => self.update(target, by, "mul", stmt),
             StmtKind::Divide { target, by } => self.update(target, by, "div", stmt),
             StmtKind::If { branches, otherwise } => self.if_(branches, otherwise.as_ref()),
-            StmtKind::While { cond, body } => {
-                let c = self.expr_as(cond, Elem::Bool)?;
-                self.line(&format!("loop {{\n{}    if (!({c}) || atomicLoad(&failed) != 0u) {{ break; }}", "    ".repeat(self.depth)));
-                self.loop_body(body)
-            }
-            StmtKind::RepeatTimes { count, body } => {
-                let n = self.expr_as(count, Elem::Int)?;
-                let c = self.fresh();
-                self.line(&format!("for (var {c} = 0li; {c} < {n} && atomicLoad(&failed) == 0u; {c} = {c} + 1li) {{"));
-                self.loop_body(body)
-            }
+            StmtKind::While { cond, body } => self.while_(cond, body),
+            StmtKind::RepeatTimes { count, body } => self.repeat(count, body),
             StmtKind::ForRange { var, from, to, step, body } => self.inner_range(var, from, to, step.as_ref(), body),
-            StmtKind::Skip if self.inner_loops > 0 => {
-                self.line("continue;");
-                Ok(())
-            }
+            StmtKind::ForEach { var, iter, position, body } => self.inner_each(var, iter, position.as_ref(), body),
             StmtKind::Skip => {
-                self.line("return;");
+                self.line(if self.inner_loops > 0 { "continue;" } else { "return;" });
                 Ok(())
             }
             StmtKind::Stop if self.inner_loops > 0 => {
@@ -333,11 +373,49 @@ impl<'a> Tx<'a> {
         result
     }
 
+    /// `for each x in list` inside the body: a loop of the thread's own through
+    /// a whole list, which is read at positions other than its own.
+    fn inner_each(&mut self, var: &Ident, iter: &Expr, position: Option<&Ident>, body: &Block) -> R<()> {
+        let ExprKind::Name(list) = &iter.kind else {
+            return refuse("A loop on the graphics card can only go through a list variable made before it.", iter.span);
+        };
+        let c = self.fresh();
+        let records = self.record_list(list, iter.span)?;
+        let k = match records {
+            Some(k) => k,
+            None => self.list_input(list, iter.span)?.0,
+        };
+        self.line(&format!("for (var {c} = 0u; {c} < params.len{k} && atomicLoad(&failed) == 0u; {c} = {c} + 1u) {{"));
+        self.scopes.push(HashMap::new());
+        self.inner_loops += 1;
+        let result = self.indented(|t| {
+            match t.inputs[k].kind {
+                InputKind::List { elem, .. } => {
+                    t.shared_reads.push((k, None, iter.span));
+                    let item = t.declare(&var.name, elem);
+                    let load = t.load_item(k, elem, &c);
+                    t.line(&format!("let {item} = {load};"));
+                }
+                _ => t.declare_record(&var.name, k, &c, false),
+            }
+            if let Some(p) = position {
+                let pos = t.declare(&p.name, Elem::Int);
+                t.line(&format!("let {pos} = i64({c}) + 1li;"));
+            }
+            t.block(body)
+        });
+        self.inner_loops -= 1;
+        self.scopes.pop();
+        self.line("}");
+        result
+    }
+
     /// Where a `set`, `add` … writes: a variable made in the loop, or this
     /// iteration's own item of an outside list.
     fn target(&mut self, place: &Place, stmt: &Stmt) -> R<(String, Elem)> {
         match place {
             Place::Name(id) => match self.local(&id.name) {
+                Some(v) if v.record.is_some() => refuse("A whole record can't be changed on the graphics card; change its fields.", stmt.span),
                 Some(v) => Ok((v.wgsl.clone(), v.elem)),
                 None => refuse(
                     format!("A loop on the graphics card can't change `{}`, which was made outside it: its iterations run at the same time. Give each iteration its own item of a list instead.", id.name),
@@ -365,7 +443,7 @@ impl<'a> Tx<'a> {
                 self.line(&format!("if ({at} < 1li || {at} > i64(params.len{k})) {{ fail(); }}"));
                 Ok((format!("l{k}[u32(clamp({at}, 1li, max(i64(params.len{k}), 1li)) - 1li)]"), elem))
             }
-            _ => refuse("Fields of records can't be changed on the graphics card.", stmt.span),
+            Place::Field { name, of } | Place::Possessive { of, name } => self.field_target(of, name, stmt),
         }
     }
 

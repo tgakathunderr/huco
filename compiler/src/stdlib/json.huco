@@ -1,0 +1,53 @@
+-- The standard library's `json` module: JSON values (https://www.json.org).
+-- `json from text` reads JSON; `json text of value` writes any value as JSON
+-- (records become objects with their fields, lists arrays, maps objects).
+
+a Json is one of:
+    a JsonNull
+    a JsonBoolean with truth (Boolean)
+    a JsonNumber with amount (Decimal)
+    a JsonText with words (Text)
+    a JsonList with entries (list of Json)
+    a JsonObject with members (map from Text to Json)
+
+-- The member called `name` of a JSON object; JSON null if there is none.
+to find member name (Text) of j (Json), giving Json:
+    depending on j:
+        JsonObject with members m:
+            if m contains name:
+                return item name of m
+        anything else:
+            return a new JsonNull
+    return a new JsonNull
+
+to find text of json j (Json), giving Text:
+    depending on j:
+        JsonText with words w:
+            return w
+        anything else:
+            fail with "This JSON value is {json text of j}, not text."
+    return ""
+
+to find number of json j (Json), giving Decimal:
+    depending on j:
+        JsonNumber with amount n:
+            return n
+        anything else:
+            fail with "This JSON value is {json text of j}, not a number."
+    return 0.0
+
+to find entries of json j (Json), giving list of Json:
+    depending on j:
+        JsonList with entries xs:
+            return xs
+        anything else:
+            fail with "This JSON value is {json text of j}, not a list."
+    return empty list of Json
+
+to decide if j (Json) is null:
+    depending on j:
+        JsonNull:
+            return true
+        anything else:
+            return false
+    return false

@@ -1,0 +1,20 @@
+-- The to-do list itself, apart from the web: a module the service uses.
+use json
+
+a Todo has:
+    an id (Integer)
+    a title (Text)
+    a done (Boolean)
+
+-- A new to-do from a JSON body such as {"title": "Buy milk"}.
+to find todo from body (Text) with id n (Integer), giving Todo:
+    let title be text of json (member "title" of json from body)
+    if trimmed title is empty:
+        fail with "A to-do needs a title."
+    return a new Todo with id n and title trimmed title and done false
+
+to find position of todo n (Integer) in todos (list of Todo), giving Integer or nothing:
+    for each t in todos, with position p:
+        if id of t is n:
+            return p
+    return nothing

@@ -14,6 +14,7 @@ HUCO (Human-Code) is a general-purpose, statically typed, compiled programming l
 | [04-types.md](04-types.md) | Types, inference, conversions, value semantics, memory |
 | [05-vocabulary.md](05-vocabulary.md) | Reserved words and the core prelude (built-in phrases) |
 | [06-errors.md](06-errors.md) | Runtime failures and compiler diagnostics |
+| [07-library.md](07-library.md) | The standard library (JSON, the web) and the tools: packages, formatter, language server |
 | [examples/](examples/) | 30 example programs covering every construct |
 
 ## Wording

@@ -80,3 +80,23 @@ to wait duration (Decimal) seconds: fail with "built in"
 -- Program
 to find command-line arguments, giving list of Text: fail with "built in"
 to end program with code n (Integer): fail with "built in"
+
+-- JSON (`use json`)
+to find json from t (Text), giving Json: fail with "built in"
+to find json text of x (any T), giving Text: fail with "built in"
+
+-- The web (`use web`)
+to find web server on port p (Integer), giving WebServer: fail with "built in"
+to find public web server on port p (Integer), giving WebServer: fail with "built in"
+to find next request to s (WebServer), giving Request: fail with "built in"
+to reply to r (Request) with t (Text): fail with "built in"
+to reply to r (Request) with status s (Integer) and t (Text): fail with "built in"
+to reply to r (Request) with json of x (any T): fail with "built in"
+to reply to r (Request) with page t (Text): fail with "built in"
+to find contents of url u (Text), giving Text: fail with "built in"
+to find response to posting t (Text) to url u (Text), giving Text: fail with "built in"
+
+-- Files and folders
+to find files in folder path (Text), giving list of Text: fail with "built in"
+to decide if folder path (Text) exists: fail with "built in"
+to make folder path (Text): fail with "built in"

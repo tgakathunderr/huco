@@ -206,8 +206,10 @@ Patterns are defined in [03-phrases.md](03-phrases.md).
 ## 2.6 Modules
 
 - Each file is a module named after its file name without `.huco` (which must then be a valid `NAME`).
-- `use geometry` makes the definitions of `geometry.huco` (same folder or a package) visible.
-- Every definition is visible to other modules unless marked `private`.
+- `use geometry` makes the definitions of `geometry.huco` visible. HUCO looks for it, in order: next to the file that uses it; in the project's fetched packages (`.huco/packages/geometry/`, as `geometry.huco` or `main.huco`); in a folder the project's `huco.toml` names for it; in the standard library (`json`, `web`, see [07-library.md](07-library.md)). A file never finds itself, so `use json` in `json.huco` means the standard library. A missing module is error E0230.
+- `use` lines may appear only at the top level. Each module is loaded once, however many files use it, and modules may use each other.
+- A module holds only definitions and `use` lines (E0231): using it never runs anything.
+- Every definition is visible to other modules unless marked `private`; a private phrase used from another file is error E0232.
 - If two used modules define the same type name or the same phrase pattern, using it is an error until one is renamed. (Qualified names are an open question.)
 
 ## 2.7 Expressions
