@@ -75,6 +75,15 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Package the VS Code extension
+        working-directory: editors/vscode
+        run: |
+          npm ci
+          npm run package
+          mv huco.vsix ../../dist/
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}

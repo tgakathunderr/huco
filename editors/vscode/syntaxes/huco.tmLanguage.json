@@ -1,0 +1,49 @@
+{
+  "name": "HUCO",
+  "scopeName": "source.huco",
+  "patterns": [{ "include": "#definition" }, { "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "include": "#comment" }, { "include": "#text" }, { "include": "#dashed-name" }, { "include": "#number" }, { "include": "#constant" },
+        { "include": "#comparison" }, { "include": "#control" }, { "include": "#statement" }, { "include": "#operator" }, { "include": "#type" }
+      ]
+    },
+    "comment": {
+      "patterns": [
+        { "name": "comment.line.documentation.huco", "match": "---.*$" },
+        { "name": "comment.line.double-dash.huco", "match": "--.*$" }
+      ]
+    },
+    "text": {
+      "name": "string.quoted.double.huco",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.huco", "match": "\\\\." },
+        { "name": "meta.interpolation.huco", "begin": "\\{", "end": "\\}|$", "beginCaptures": { "0": { "name": "punctuation.definition.interpolation.begin.huco" } }, "endCaptures": { "0": { "name": "punctuation.definition.interpolation.end.huco" } }, "contentName": "source.huco", "patterns": [{ "include": "#code" }] }
+      ]
+    },
+    "number": { "name": "constant.numeric.huco", "match": "(?<![\\w-])\\d+(?:\\.\\d+)?\\b" },
+    "dashed-name": { "name": "variable.other.huco", "match": "(?<![\\w-])[a-z]\\w*(?:-\\w+)+" },
+    "constant": { "name": "constant.language.huco", "match": "(?<![\\w-])(?:true|false|nothing|empty)(?![\\w-])" },
+    "comparison": { "name": "keyword.operator.comparison.huco", "match": "(?<![\\w-])(?:is(?: not)?(?: (?:(?:less|more|greater) than|at (?:least|most)|equal to))?|contains|does not contain)(?![\\w-])" },
+    "control": { "name": "keyword.control.huco", "match": "(?<![\\w-])(?:if it fails|if|otherwise|while|repeat|forever|for each|depending on|try|fail|return|stop|skip|check|do|test|use|private|on (?:the )?graphics card)(?![\\w-])" },
+    "statement": { "name": "keyword.other.huco", "match": "(?<![\\w-])(?:set|let|be|add|subtract|multiply|divide|remove|say|write|to|with|from|by|as|of|in|item|new|list|map|each|for|it|giving|changing|default|has)(?![\\w-])" },
+    "operator": { "name": "keyword.operator.huco", "match": "(?<![\\w-])(?:and|or(?: else)?|not|plus|minus|times|divided by|divided|followed by|followed)(?![\\w-])|[-+*/=<>]|!=|<=|>=" },
+    "type": { "name": "entity.name.type.huco", "match": "(?<![\\w-])[A-Z]\\w*" },
+    "definition": {
+      "begin": "^\\s*(?:(private)\\s+)?(to)(?:\\s+(find|decide if))?(?=\\s)",
+      "end": ":|$",
+      "beginCaptures": { "1": { "name": "storage.modifier.huco" }, "2": { "name": "storage.type.function.huco" }, "3": { "name": "storage.type.function.huco" } },
+      "patterns": [
+        { "include": "#comment" },
+        { "begin": "\\(", "end": "\\)|$", "patterns": [{ "include": "#code" }] },
+        { "name": "keyword.other.huco", "match": ",?\\s*\\bgiving\\b" },
+        { "include": "#type" },
+        { "name": "variable.parameter.huco", "match": "[a-z][\\w-]*(?=\\s*\\()" },
+        { "name": "entity.name.function.huco", "match": "[a-z][\\w-]*" }
+      ]
+    }
+  }
+}

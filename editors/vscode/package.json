@@ -1,0 +1,61 @@
+{
+  "name": "huco",
+  "displayName": "HUCO",
+  "description": "Colours, problems as you type, hover, completion, tidying and running for HUCO, a programming language in plain English.",
+  "version": "0.1.0",
+  "publisher": "unikailab",
+  "license": "MIT OR Apache-2.0",
+  "preview": true,
+  "icon": "icon.png",
+  "galleryBanner": { "color": "#FFD21F", "theme": "light" },
+  "homepage": "https://github.com/tgakathunderr/huco",
+  "repository": { "type": "git", "url": "https://github.com/tgakathunderr/huco.git", "directory": "editors/vscode" },
+  "bugs": { "url": "https://github.com/tgakathunderr/huco/issues" },
+  "categories": ["Programming Languages", "Formatters", "Linters"],
+  "keywords": ["huco", "plain english", "beginner", "education"],
+  "engines": { "vscode": "^1.91.0" },
+  "main": "./dist/extension.js",
+  "activationEvents": [],
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": "limited", "description": "Colours work. HUCO itself starts once the folder is trusted.", "restrictedConfigurations": ["huco.path"] },
+    "virtualWorkspaces": { "supported": "limited", "description": "Colours work. HUCO itself needs files on this computer." }
+  },
+  "contributes": {
+    "languages": [{
+      "id": "huco",
+      "aliases": ["HUCO", "Human-Code"],
+      "extensions": [".huco"],
+      "configuration": "./language-configuration.json",
+      "icon": { "light": "./icon.png", "dark": "./icon.png" }
+    }],
+    "grammars": [{ "language": "huco", "scopeName": "source.huco", "path": "./syntaxes/huco.tmLanguage.json" }],
+    "commands": [
+      { "command": "huco.run", "title": "Run This Program", "category": "HUCO", "icon": "$(play)" },
+      { "command": "huco.restart", "title": "Restart the Language Server", "category": "HUCO" }
+    ],
+    "menus": {
+      "editor/title/run": [{ "command": "huco.run", "when": "resourceLangId == huco && isWorkspaceTrusted", "group": "navigation" }],
+      "commandPalette": [{ "command": "huco.run", "when": "editorLangId == huco && isWorkspaceTrusted" }]
+    },
+    "configuration": {
+      "title": "HUCO",
+      "properties": {
+        "huco.path": {
+          "type": "string",
+          "default": "huco",
+          "scope": "machine-overridable",
+          "description": "Where the huco program is. The default works when its folder is on your PATH."
+        }
+      }
+    },
+    "configurationDefaults": { "[huco]": { "editor.tabSize": 4, "editor.insertSpaces": true, "editor.wordWrap": "on" } }
+  },
+  "scripts": {
+    "build": "esbuild extension.js --bundle --platform=node --format=cjs --external:vscode --outfile=dist/extension.js --minify",
+    "test": "node --test test/grammar.test.mjs",
+    "vscode:prepublish": "npm run build",
+    "package": "vsce package --out huco.vsix"
+  },
+  "dependencies": { "vscode-languageclient": "^9.0.1" },
+  "devDependencies": { "@vscode/vsce": "^3.0.0", "esbuild": "^0.25.0", "vscode-oniguruma": "^2.0.1", "vscode-textmate": "^9.0.0" }
+}
