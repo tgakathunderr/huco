@@ -1,0 +1,86 @@
+# Builds HUCO for the browser, tests the site (site/) and the VS Code extension
+# (editors/vscode/), and publishes the site to GitHub Pages from main.
+name: Site
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test the site
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compiler
+          key: wasm
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test the browser build's code
+        working-directory: compiler
+        run: cargo test -p huco-playground --release --locked
+      - name: Build for the browser
+        working-directory: compiler
+        run: |
+          cargo build -p huco-playground --release --locked --target wasm32-unknown-unknown
+          cp target/wasm32-unknown-unknown/release/huco_playground.wasm ../site/huco.wasm
+      - name: Test the site
+        working-directory: site
+        run: npm test
+      - name: Gather the pages
+        run: |
+          mkdir public
+          cp site/*.html site/*.js site/*.css site/*.svg site/*.png site/huco.wasm public/
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  extension:
+    name: Test the VS Code extension
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: editors/vscode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: huco-vscode
+          path: editors/vscode/huco.vsix
+          if-no-files-found: error
+
+  deploy:
+    name: Publish the site
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-22.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

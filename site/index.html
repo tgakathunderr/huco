@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>HUCO: a programming language anyone can read and write</title>
+<meta name="description" content="A real programming language that anyone can understand, learn and write. Try it in your browser.">
+<meta property="og:title" content="HUCO: a programming language anyone can read and write">
+<meta property="og:description" content="A real programming language that anyone can understand, learn and write. Try it in your browser.">
+<meta property="og:image" content="https://tgakathunderr.github.io/huco/social.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#ffd21f">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="index.js"></script>
+</head>
+<body>
+<header>
+  <a class="mark" href="./">HUCO</a>
+  <a href="learn.html">First lesson</a>
+  <a href="#get">Download</a>
+  <a href="https://github.com/tgakathunderr/huco">GitHub</a>
+</header>
+<main>
+  <section class="hero" aria-labelledby="top">
+    <h1 id="top">Read this out loud.<br>You just read a program.</h1>
+    <p class="lead">HUCO is a real programming language that anyone can understand, learn and write. Change the program below, then run it.</p>
+    <div class="examples" role="group" aria-label="Example programs"></div>
+    <huco-playground></huco-playground>
+    <noscript><p>The playground needs JavaScript.</p></noscript>
+    <p class="after">Never programmed before? <a href="learn.html">Make a game in your first lesson</a>. Or <button type="button" class="share link">Share this program</button>.</p>
+  </section>
+
+  <section class="points" aria-label="About HUCO">
+    <article class="point">
+      <div>
+        <h2>It is English, but it is exact</h2>
+        <p>No AI guesses what you meant. HUCO has a grammar, like any programming language, and every sentence it accepts has one meaning. The same program always does the same thing.</p>
+      </div>
+      <div>
+        <p>That also means it doesn't accept all of English. When you write something it doesn't know, it says what to write instead:</p>
+        <pre>error[E0101]: I expected `:` here, but found the number 5.
+ --&gt; shop.huco:2:18
+  |
+2 | if price is over 5:
+  |                  ^
+  = HUCO says `is more than`.</pre>
+      </div>
+    </article>
+    <article class="point">
+      <div>
+        <h2>It is a compiled language</h2>
+        <p>Programs are checked before they run, then compiled to machine code. HUCO has records, modules, tests, packages, a formatter, an editor server, JSON and a web server, and it can run loops on the graphics card.</p>
+        <p class="note">On this page your programs run in HUCO's interpreter, which is slower. Files and web servers need the download.</p>
+      </div>
+      <div>
+        <table>
+          <thead><tr><th>Benchmark</th><th>Time compared with optimized Rust</th></tr></thead>
+          <tbody>
+            <tr><td>mandelbrot</td><td>1.0x</td></tr>
+            <tr><td>primes</td><td>1.0x</td></tr>
+            <tr><td>fib</td><td>1.5x</td></tr>
+            <tr><td>binary-trees</td><td>1.6x</td></tr>
+            <tr><td>n-body</td><td>1.8x to 2.6x</td></tr>
+          </tbody>
+        </table>
+        <p class="note">Lower is better. Programs made by <code>huco build</code>, on one Windows laptop. <a href="https://github.com/tgakathunderr/huco#speed">How they were measured</a>.</p>
+      </div>
+    </article>
+    <article class="point">
+      <div><h2>Where it came from</h2></div>
+      <div>
+        <p>In 2025 HUCO was going to be English that an AI turned into code. That didn't work, so the idea turned around: the English became the code, with no AI in between.</p>
+        <p>The idea was Vihaan's, the founder of <a href="https://www.unikai.in">UnikAI Lab</a>. Claude, an AI, wrote most of the compiler's code. It is open source, so you can read all of it.</p>
+      </div>
+    </article>
+  </section>
+
+  <section class="get" id="get" aria-labelledby="get-title">
+    <h2 id="get-title">Put it on your computer</h2>
+    <p>HUCO is an alpha: the language may still change between releases. It is free, for Windows, Linux and macOS.</p>
+    <p><a class="button" href="https://github.com/tgakathunderr/huco/releases">Download HUCO</a></p>
+    <p><a href="https://github.com/tgakathunderr/huco#getting-started">How to install it</a>, including what Windows and macOS warn about.</p>
+    <p>Did you write a sentence you expected to work, and it didn't? <a href="https://github.com/tgakathunderr/huco/issues">Send it to us</a>. That is the most useful thing you can do for HUCO.</p>
+  </section>
+</main>
+<footer>
+  <span>HUCO, by <a href="https://www.unikai.in">UnikAI Lab</a></span>
+  <a href="https://github.com/tgakathunderr/huco/tree/main/spec">The specification</a>
+  <a href="https://github.com/tgakathunderr/huco/tree/main/spec/examples">30 example programs</a>
+  <span>MIT or Apache 2.0</span>
+</footer>
+</body>
+</html>
