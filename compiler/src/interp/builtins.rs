@@ -7,8 +7,8 @@
 use std::cmp::Ordering;
 use std::io::{BufRead, ErrorKind, Write};
 use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::clock;
 use super::ops::{decimal_to_integer, DIVIDE_BY_ZERO, TOO_BIG};
 use super::value::{compare, quote, text_form, Value};
 use super::{failure, Interpreter, Interrupt, R};
@@ -17,7 +17,7 @@ use crate::token::Span;
 type Out = Result<Value, String>;
 
 pub(crate) fn seed(seed: Option<u64>) -> u64 {
-    let s = seed.unwrap_or_else(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64));
+    let s = seed.unwrap_or_else(clock::nanos);
     s | 1 // xorshift needs a non-zero state
 }
 
@@ -297,6 +297,7 @@ fn text(name: &str, a: &mut [Value]) -> Option<Out> {
 fn file_error(path: &str, err: &std::io::Error) -> String {
     match err.kind() {
         ErrorKind::NotFound => format!("The file {} does not exist.", quote(path)),
+        ErrorKind::Unsupported => "Files don't work in the browser. Download HUCO to use them.".into(),
         _ => format!("The file {} could not be used: {err}.", quote(path)),
     }
 }
@@ -340,12 +341,12 @@ fn system(host: &mut dyn Host, name: &str, a: &[Value]) -> Result<Option<Out>, B
         "folder _ exists" => path().map(|p| Value::Bool(std::path::Path::new(&p).is_dir())),
         "make folder _" => path().and_then(|p| std::fs::create_dir_all(&p).map(|_| Value::Nothing).map_err(|e| format!("The folder {} could not be made: {e}.", quote(&p)))),
         "delete file _" => path().and_then(|p| std::fs::remove_file(&p).map(|_| Value::Nothing).map_err(|e| file_error(&p, &e))),
-        "current time" => Ok(Value::Dec(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()))),
+        "current time" => Ok(Value::Dec(clock::now())),
         "wait _ seconds" => dec(&a[0]).and_then(|s| {
             if !(0.0..=1e9).contains(&s) {
                 return Err("The time to wait must be a positive number of seconds.".into());
             }
-            std::thread::sleep(Duration::from_secs_f64(s));
+            clock::wait(s);
             Ok(Value::Nothing)
         }),
         "command-line arguments" => Ok(texts(host.args())),

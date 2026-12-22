@@ -41,6 +41,7 @@ impl Document {
             problems.extend(crate::modules::problems(&parsed.program, &parsed.tables, &typed, &joined));
             info = typed;
         }
+        crate::advice::add(&mut problems, &joined);
         if let Some(problem) = load_problem {
             problems.push(Diagnostic::new("E0230", problem.lines().next().unwrap_or("").trim_start_matches("error[E0230]: ").to_string(), first_use(&text)));
         }

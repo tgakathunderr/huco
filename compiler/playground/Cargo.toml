@@ -1,0 +1,18 @@
+[package]
+name = "huco-playground"
+version = "1.0.0-alpha.2"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tgakathunderr/huco"
+authors = ["UnikAI Lab and the HUCO contributors"]
+description = "HUCO's checker and interpreter for the browser (WebAssembly), behind the playground"
+
+[lib]
+name = "huco_playground"
+path = "src/lib.rs"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+huco = { path = ".." }
+serde_json = "1"

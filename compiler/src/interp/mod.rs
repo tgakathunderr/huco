@@ -5,7 +5,9 @@
 //! accept behave as the spec says; some programs it will reject still run here.
 
 pub(crate) mod builtins;
+mod clock;
 pub(crate) mod json;
+#[cfg_attr(target_arch = "wasm32", path = "web_browser.rs")]
 pub(crate) mod web;
 mod call;
 mod env;

@@ -14,6 +14,7 @@
 //! reported exactly as it always is, and results never depend on the GPU.
 
 mod buffers;
+#[cfg_attr(target_arch = "wasm32", path = "device_browser.rs")]
 mod device;
 mod names;
 mod records;

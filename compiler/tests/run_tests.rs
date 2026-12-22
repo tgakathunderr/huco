@@ -72,6 +72,16 @@ fn test_blocks_run_and_report_failures() {
     assert_eq!(message, "This check failed: double of 2 is 5\nThe left side is 4 and the right side is 5.");
 }
 
+// ----- comparisons -----
+
+#[test]
+fn greater_than_and_equal_to_are_other_ways_to_compare() {
+    assert_eq!(output("say 5 is greater than 3\nsay 5 is more than 5\n"), "true\nfalse\n");
+    assert_eq!(output("say 5 is equal to 5\nsay 5 is not equal to 5\n"), "true\nfalse\n");
+    // A thing called `equal` still works, and `to` still ends the value of `add … to …`.
+    assert_eq!(output("set equal to 5\nsay 5 is equal\nset xs to an empty list of Boolean\nadd 5 is equal to xs\nsay xs\n"), "true\nlist of true\n");
+}
+
 // ----- values -----
 
 #[test]

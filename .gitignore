@@ -8,3 +8,7 @@ target/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Node packages, and the site's copy of the browser build (made by .github/workflows/site.yml)
+node_modules/
+site/huco.wasm

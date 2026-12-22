@@ -16,7 +16,7 @@ These words cannot be used as names (variables, fields, slots, options) or as th
 
 These are keywords only in the positions given by the grammar. Elsewhere they are ordinary names (`set time to 5` is fine).
 
-`be` `from` `with` `position` `forever` `anything` `else` `fails` `that` `these` `at` `same` `time` `find` `decide` `giving` `has` `one` `default` `changing` `any` `less` `more` `than` `least` `most` `contains` `contain` `does`
+`be` `from` `with` `position` `forever` `anything` `else` `fails` `that` `these` `at` `same` `time` `find` `decide` `giving` `has` `one` `default` `changing` `any` `less` `more` `greater` `equal` `than` `least` `most` `contains` `contain` `does`
 
 ## 5.3 Symbols
 

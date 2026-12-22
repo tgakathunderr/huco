@@ -58,6 +58,7 @@ Failures compile to ordinary return values (a hidden flag checked after each cal
 2. **Suggest the nearest valid sentence.** When a sentence does not parse, the compiler compares it with every statement form and every phrase in scope (by word-level edit distance, ignoring articles) and offers the closest one or two.
 3. **One root cause, one message.** After an error the parser recovers at the next sentence, and type errors caused by an earlier error are suppressed.
 4. **Two styles.** The default style is explanatory. `huco build --terse` prints one line per error (`file:line:col: error[E0203]: …`) for professionals and CI. Both include the error code.
+5. **Advice for newcomers.** Where a sentence uses a word from another language, or English that HUCO says another way (`print`, `else`, `is over`, `x = 5`), the error says what to write instead. Such sentences stay errors: the advice never changes what is accepted.
 
 ### Example (default style)
 

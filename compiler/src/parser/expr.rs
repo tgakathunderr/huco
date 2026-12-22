@@ -128,13 +128,24 @@ impl<'a> Parser<'a> {
             return Ok(Expr::new(ExprKind::IsType { value: Box::new(left), ty, negated }, span));
         }
         let mut op = if negated { CmpOp::Ne } else { CmpOp::Eq };
-        let ordering = [("less", "than", CmpOp::Lt), ("more", "than", CmpOp::Gt), ("at", "least", CmpOp::Ge), ("at", "most", CmpOp::Le)];
+        let ordering = [
+            ("less", "than", CmpOp::Lt),
+            ("more", "than", CmpOp::Gt),
+            ("greater", "than", CmpOp::Gt),
+            ("at", "least", CmpOp::Ge),
+            ("at", "most", CmpOp::Le),
+        ];
         if !negated {
             if let Some(&(_, _, found)) = ordering.iter().find(|(a, b, _)| self.is_word(a) && self.is_word_at(1, b)) {
                 self.advance();
                 self.advance();
                 op = found;
             }
+        }
+        // `is equal to` is a longer `is`; inside `add x is equal to …` the `to` belongs to `add`.
+        if self.is_word("equal") && self.is_word_at(1, "to") && !self.is_stop("to") {
+            self.advance();
+            self.advance();
         }
         let right = self.parse_concat()?;
         Ok(boxed(|left, right| ExprKind::Compare { op, left, right }, left, right))

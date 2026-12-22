@@ -223,10 +223,10 @@ or_expr     = and_expr { "or" and_expr } ;               (* "or" not followed by
 and_expr    = not_expr { "and" not_expr } ;
 not_expr    = "not" not_expr | comparison ;
 comparison  = concat [ comp_tail ] ;
-comp_tail   = ( "is" | "=" ) concat
-            | ( "is" "not" | "!=" ) concat
+comp_tail   = ( "is" [ "equal" "to" ] | "=" ) concat
+            | ( "is" "not" [ "equal" "to" ] | "!=" ) concat
             | ( "is" "less" "than" | "<" ) concat
-            | ( "is" "more" "than" | ">" ) concat
+            | ( "is" ( "more" | "greater" ) "than" | ">" ) concat
             | ( "is" "at" "least" | ">=" ) concat
             | ( "is" "at" "most" | "<=" ) concat
             | "is" [ "not" ] TYPE_NAME
