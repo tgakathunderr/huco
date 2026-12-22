@@ -25,6 +25,19 @@ cargo clippy --workspace --all-targets --release -- -D warnings
 
 All three must pass before a change is merged. CI runs them on Windows, Linux and macOS.
 
+The playground and lesson (`site/`) need [Node](https://nodejs.org) to test, and run HUCO built for the browser:
+
+```powershell
+rustup target add wasm32-unknown-unknown
+cd compiler
+cargo build -p huco-playground --release --target wasm32-unknown-unknown
+copy target\wasm32-unknown-unknown\release\huco_playground.wasm ..\site\huco.wasm
+cd ..\site
+npm test
+```
+
+To see it, serve the `site` folder with any web server, for example `python -m http.server`.
+
 ## Making a change
 
 - **The spec comes first.** A change to the language starts as a change to [spec/](spec/), which wins wherever the code and the research disagree.

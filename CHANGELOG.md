@@ -2,6 +2,29 @@
 
 All notable changes to HUCO. Versions follow [Semantic Versioning](https://semver.org); while HUCO is in alpha, any release may change the language.
 
+## 1.0.0-alpha.2 (2026-12-22)
+
+HUCO for people who have never programmed.
+
+### Try it without installing
+
+- **[A playground](https://tgakathunderr.github.io/huco/)** in the browser: HUCO's checker and interpreter, built as WebAssembly (`compiler/playground/`). Programs run on your own computer and aren't sent anywhere.
+- **[A first lesson](https://tgakathunderr.github.io/huco/learn.html)**, in eight steps, from one sentence to a guessing game.
+
+### The language
+
+- `is greater than` means `is more than`, and `is equal to` and `is not equal to` mean `is` and `is not`.
+- Errors say what to write instead for many sentences newcomers try, such as `print "hi"`, `x = 5`, `else:`, `if age is over 18:` or `set first name to "Ada"`.
+
+### Editors
+
+- A [VS Code extension](editors/vscode/): colours, problems as you type, hover, completion, formatting and a Run button.
+
+### Known limitations
+
+- In the browser, files, web servers and graphics cards aren't available (GPU loops run on the CPU), and phrases can call each other less deeply than the 10,000 calls downloaded HUCO allows.
+- Those of 1.0.0-alpha.1, below, still apply.
+
 ## 1.0.0-alpha.1 (2026-12-21)
 
 The first public release. HUCO is a general-purpose programming language written in plain English, statically typed and compiled to native code.

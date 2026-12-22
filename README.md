@@ -1,8 +1,37 @@
 # HUCO (Human-Code)
 
-HUCO is a general-purpose programming language written in plain English. It is statically typed and compiles to native code, so it is meant to be both easy to read and fast.
+**A real programming language that anyone can understand, learn and write.**
 
-> **Alpha.** This is HUCO 1.0.0-alpha.1, its first public release. The language may still change between releases, and parts are tested on one platform only (see the [changelog](CHANGELOG.md#known-limitations)). Please try it and [report](https://github.com/tgakathunderr/huco/issues) what breaks or reads badly.
+**[Try it in your browser](https://tgakathunderr.github.io/huco/)** · **[Take the first lesson](https://tgakathunderr.github.io/huco/learn.html)** · [Download it](#getting-started) · [Read the spec](spec/)
+
+![Reading a HUCO program out loud, then running it](docs/demo.gif)
+
+```huco
+set guests to a list of "Ada", "Grace" and "Alan"
+
+for each guest in guests:
+    if guest is "Ada":
+        say "Welcome back, {guest}."
+    otherwise:
+        say "Nice to meet you, {guest}."
+```
+
+That isn't a description of a program, and no AI translates it. It *is* the program: HUCO has a grammar, a type checker and a compiler to machine code, and every sentence it accepts has exactly one meaning. When you write something it doesn't know, it says what to write instead:
+
+```
+error[E0101]: I expected `:` here, but found the number 18.
+ --> guests.huco:2:16
+  |
+2 | if age is over 18:
+  |                ^^
+  = HUCO says `is more than`.
+```
+
+> **Alpha.** This is HUCO 1.0.0-alpha.2. The language may still change between releases, and parts are tested on one platform only (see the [changelog](CHANGELOG.md#known-limitations)). Did you write a sentence you expected to work, and it didn't? Please [send it to us](https://github.com/tgakathunderr/huco/issues): that is the most useful thing you can do for HUCO.
+
+HUCO is made by [UnikAI Lab](https://www.unikai.in). The idea was its founder Vihaan's; Claude, an AI, wrote most of the code.
+
+## More of it
 
 ```huco
 -- FizzBuzz
@@ -57,11 +86,34 @@ Download the archive for your system from the [latest release](https://github.co
 
 | System | Archive |
 |---|---|
-| Windows (x64) | `huco-1.0.0-alpha.1-x86_64-pc-windows-msvc.zip` |
-| Linux (x64) | `huco-1.0.0-alpha.1-x86_64-unknown-linux-gnu.tar.gz` |
-| macOS (Apple silicon) | `huco-1.0.0-alpha.1-aarch64-apple-darwin.tar.gz` |
+| Windows (x64) | `huco-1.0.0-alpha.2-x86_64-pc-windows-msvc.zip` |
+| Linux (x64) | `huco-1.0.0-alpha.2-x86_64-unknown-linux-gnu.tar.gz` |
+| macOS (Apple silicon) | `huco-1.0.0-alpha.2-aarch64-apple-darwin.tar.gz` |
 
-Each holds `huco` and HUCO's runtime library, which `huco build` needs; keep the two together. Then write `hello.huco`:
+Each holds `huco` and HUCO's runtime library, which `huco build` needs; keep the two together.
+
+**On Windows**, unpack the archive (right-click it, then *Extract All*), open the folder that holds `huco.exe`, right-click an empty place in it and choose *Open in Terminal*. Then this adds that folder to your `PATH`, so `huco` works in every terminal you open afterwards:
+
+```powershell
+[Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ";$PWD", 'User')
+```
+
+**On Linux and macOS**, in the folder you unpacked:
+
+```sh
+mkdir -p ~/.local/bin && cp huco libhuco_rt.a ~/.local/bin/
+```
+
+If `huco` isn't found afterwards, add `~/.local/bin` to your `PATH`.
+
+**Your computer may warn you.** The downloads aren't signed yet, so Windows and macOS can't tell who made them:
+
+- Windows may say *Windows protected your PC*. Choose *More info*, then *Run anyway*. If Smart App Control is on, it may block HUCO with no way to allow it; use the [playground](https://tgakathunderr.github.io/huco/) or build HUCO yourself.
+- macOS may say it can't check `huco` for malicious software. In the folder you unpacked, run `xattr -d com.apple.quarantine huco`.
+
+Only do this for files from [this repository's releases](https://github.com/tgakathunderr/huco/releases).
+
+Now write `hello.huco`:
 
 ```huco
 say "Hello, world!"
@@ -73,7 +125,9 @@ and run it:
 huco run hello.huco
 ```
 
-Or start a project with `huco new hello`. To use `huco lsp` in VS Code, install a generic language-server client extension and set its command to `huco lsp` for `.huco` files.
+Or start a project with `huco new hello`.
+
+**In VS Code**, get `huco.vsix` from the [latest release](https://github.com/tgakathunderr/huco/releases), then choose *Extensions: Install from VSIX…* in the command palette. It shows problems as you type and adds a Run button ([more](editors/vscode/)).
 
 To build HUCO yourself, install [Rust](https://rustup.rs), then:
 
@@ -98,22 +152,6 @@ cargo build --release
 | `huco fetch` | Get the project's git packages, at the commits in `huco.lock` |
 
 Set `HUCO_SEED` to a number to make `random number from … to …` repeatable.
-
-## Status
-
-| Phase | What | State |
-|---|---|---|
-| 0. Spec | Grammar, vocabulary, type rules, 30 example programs | Done |
-| 1. Interpreter | Lexer, parser and tree-walking interpreter | Done |
-| 2. Types | Type inference, records, lists and maps, errors explained in English | Done |
-| 3. Native code | MIR, Cranelift JIT, reference-counted runtime | Done |
-| 4. LLVM release backend | Optimizations, within about 1.2x of C | Backend done; at the goal on 2 of 5 benchmarks (see [Speed](#speed)) |
-| 5. GPU support | `on the graphics card` loops through `wgpu`, checked, with a CPU fallback | Done on Intel: 14x to 200x faster than the CPU on the three benchmarks, same results ([details](#on-the-graphics-card)); NVIDIA and AMD not yet tested |
-| 6. Tooling | Language server, formatter, packages, standard library (files, HTTP, JSON) | Done: [a web service in HUCO](#a-web-service-in-huco) |
-
-All 30 example programs run natively with exactly the interpreter's output, and failures report the same line and message. Programs made by `huco build` behave exactly like `huco run --native`.
-
-`huco build` writes the program as LLVM IR, has clang optimize it, and links it with HUCO's runtime library (`huco_rt.lib`, built alongside `huco` by `cargo build --release`). It needs [LLVM](https://llvm.org) installed; on Windows `winget install LLVM.LLVM`. clang is found on the `PATH`, in LLVM's install folder, or through `HUCO_CLANG`.
 
 ## Speed
 
@@ -233,6 +271,22 @@ It runs the same way interpreted, with `--native`, and built with `huco build`; 
 - `huco format` for the one standard layout;
 - `huco lsp`, a language server: problems as you type, hover, completion, go to definition and formatting.
 
+## Status
+
+| Phase | What | State |
+|---|---|---|
+| 0. Spec | Grammar, vocabulary, type rules, 30 example programs | Done |
+| 1. Interpreter | Lexer, parser and tree-walking interpreter | Done |
+| 2. Types | Type inference, records, lists and maps, errors explained in English | Done |
+| 3. Native code | MIR, Cranelift JIT, reference-counted runtime | Done |
+| 4. LLVM release backend | Optimizations, within about 1.2x of C | Backend done; at the goal on 2 of 5 benchmarks (see [Speed](#speed)) |
+| 5. GPU support | `on the graphics card` loops through `wgpu`, checked, with a CPU fallback | Done on Intel: 14x to 200x faster than the CPU on the three benchmarks, same results ([details](#on-the-graphics-card)); NVIDIA and AMD not yet tested |
+| 6. Tooling | Language server, VS Code extension, playground, formatter, packages, standard library (files, HTTP, JSON) | Done: [a web service in HUCO](#a-web-service-in-huco) |
+
+All 30 example programs run natively with exactly the interpreter's output, and failures report the same line and message. Programs made by `huco build` behave exactly like `huco run --native`.
+
+`huco build` writes the program as LLVM IR, has clang optimize it, and links it with HUCO's runtime library (`huco_rt.lib`, built alongside `huco` by `cargo build --release`). It needs [LLVM](https://llvm.org) installed; on Windows `winget install LLVM.LLVM`. clang is found on the `PATH`, in LLVM's install folder, or through `HUCO_CLANG`.
+
 ## Repository
 
 | Folder | Contents |
@@ -240,6 +294,8 @@ It runs the same way interpreted, with `--native`, and built with `huco build`; 
 | [`spec/`](spec/) | The language specification and the 30 example programs. Where the spec and the research differ, the spec wins. |
 | [`research/`](research/HUCO_Research.md) | Design rationale, related languages, the roadmap and its risks |
 | [`compiler/`](compiler/) | The `huco` tool: lexer, parser, type checker, interpreter, native and GPU backends, standard library, formatter, language server and package manager |
+| [`site/`](site/) | The playground and the first lesson; `compiler/playground/` is HUCO built for them |
+| [`editors/vscode/`](editors/vscode/) | The VS Code extension |
 | [`benchmarks/`](benchmarks/) | Benchmark programs in HUCO, their Rust references, and the runner |
 | [`examples/`](examples/) | Larger programs: the to-do web service |
 
