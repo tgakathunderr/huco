@@ -1,0 +1,56 @@
+// Chapter 4. See course/README.md for how a chapter is written.
+const said = (output) => output.split('\n').filter(Boolean).length;
+
+export default {
+  id: '04-numbers',
+  title: 'Work with numbers',
+  beats: [
+    { say: 'Quick, what is three hundred sixty-five times twenty-four?', do: [{ swap: 'say 365 times 24' }] },
+    { say: 'The computer already knows. There are that many hours in a year.', do: [{ run: ['8760'] }] },
+    { say: 'Chapter four. Work with numbers.', do: [{ card: ['Chapter 4', 'Work with numbers'] }] },
+    { say: 'Look, there are no quotes. In quotes, it\'s text, and the computer only repeats it. Without quotes, it\'s a number, and it does the work.', do: [{ card: null }, { at: 'In quotes', type: 'say "365 times 24"\nsay 365 times 24' }, { at: 'and it does', run: ['365 times 24', '8760'] }] },
+    { say: 'You say it as you would aloud. Plus. Minus. Times. Divided by.', do: [{ swap: 'say 7 plus 2\nsay 7 minus 2\nsay 7 times 2\nsay 7 divided by 2' }, { at: 'Plus', run: ['9', '5', '14', '3.5'] }] },
+    { say: 'That last one isn\'t whole. HUCO has two kinds of numbers. Whole ones are called Integer. Ones with a point are called Decimal.', do: [{ at: 'Whole ones', swap: 'set guests to 4          -- an Integer\nset price to 2.5         -- a Decimal' }, { spot: '4 ' }, { at: 'Ones with', spot: '2.5' }] },
+    { say: 'Dividing always gives a Decimal. If you share seven sweets between two children, you may want something else. How many each, and how many are left.', do: [{ swap: 'say quotient of 7 and 2\nsay remainder of 7 and 2' }, { at: 'How many each', run: ['3', '1'] }] },
+    { say: 'Three each, and one left. Remember that word, remainder. It\'s surprisingly useful.', do: [{ at: 'remainder', spot: 'remainder' }] },
+    { say: 'Numbers can have names too, and you can calculate right inside a sentence.', do: [{ swap: 'set guests to 4\nset slices to guests times 3\nsay "We need {slices} slices."\nsay "That is {slices divided by 8} pizzas."' }, { keep: [['guests', '4'], ['slices', '12']] }, { at: 'inside a sentence', run: ['We need 12 slices.', 'That is 1.5 pizzas.'] }] },
+    { say: 'To change a number, just say so. Add one to guests. Subtract two from guests.', do: [{ swap: 'set guests to 4\nadd 1 to guests\nsay guests\nsubtract 2 from guests\nsay guests' }, { keep: [['guests', '5']] }, { at: 'Subtract', run: ['5', '3'], keeps: [[['guests', '3']]] }] },
+    { say: 'When there\'s more than one step, times and divided by go first, as in school. Brackets change that.', do: [{ swap: 'say 2 plus 3 times 4\nsay (2 plus 3) times 4' }, { at: 'go first', run: ['14', '20'] }] },
+    { say: 'Now, a trap. What a person types is always text. Even if it looks like a number.', do: [{ swap: 'set age to the answer to "Your age? "\nsay "Next year: {age plus 1}"' }] },
+    { say: 'And you can\'t add one to a text. So HUCO won\'t start this program.', do: [{ at: 'So HUCO', problem: 'age', line: 2, help: 'To join text, put the value inside it: `"You are {age}"`. Or write `followed by`.' }] },
+    { say: 'Tell it what you want. As Integer. Now it turns the text into a whole number.', do: [{ type: 'set age to the answer to "Your age? " as Integer\nsay "Next year: {age plus 1}"' }, { at: 'Now it turns', run: ['Your age? 12', 'Next year: 13'], typed: ['12'], keeps: [[['age', '12']]] }] },
+    { say: 'And if somebody types twelve, in letters? Then the program stops, and says exactly why. Soon you\'ll learn to handle that, too.', do: [{ keep: [] }, { at: 'Then the program', run: ['Your age? twelve'], typed: ['twelve'], stops: '"twelve" is not a whole number', stopsAt: 1 }] },
+    { say: 'So, no quotes for numbers. Plus, minus, times, divided by. And as Integer, when a number comes from a person.', do: [{ swap: 'set age to the answer to "Your age? " as Integer\nsay "Next year: {age plus 1}"' }, { at: 'as Integer', spot: 'as Integer' }] },
+    { say: 'Your turn. Then we come to the most powerful little word there is. If.', do: [{ card: ['Next: Decide', 'Your turn'] }] },
+  ],
+  steps: [
+    {
+      title: 'How long is that?',
+      text: ['Without quotes, HUCO works it out. A year has 365 days.'],
+      source: 'say 365 times 24',
+      task: 'Also say how many minutes there are in a year.',
+      hint: 'An hour has 60 minutes, so take it `times 60` once more.',
+      done: ({ output }) => /525600/.test(output),
+      answer: 'say 365 times 24\nsay 365 times 24 times 60',
+    },
+    {
+      title: 'Next year',
+      text: ['An answer is always text. `as Integer` turns it into a whole number.'],
+      source: 'set age to the answer to "How old are you? " as Integer\nsay "Next year you will be {age plus 1}."',
+      task: 'Also say how old they will be in ten years.',
+      hint: 'Add a sentence with `{age plus 10}` in it.',
+      done: ({ source, output }) => /10|ten/.test(source) && said(output) >= 3,
+      answer: 'set age to the answer to "How old are you? " as Integer\nsay "Next year you will be {age plus 1}."\nsay "In ten years you will be {age plus 10}."',
+      typed: ['12'],
+    },
+    {
+      title: 'Share the sweets',
+      text: ['`quotient of 7 and 2` is how often 2 fits into 7. `remainder of 7 and 2` is what is left.'],
+      source: 'set sweets to 50\nset children to 8\nsay "Each child gets some sweets."',
+      task: 'Say how many sweets each child gets, and how many are left over.',
+      hint: 'Use `{quotient of sweets and children}` and `{remainder of sweets and children}`.',
+      done: ({ output }) => /\b6\b[\s\S]*\b2\b/.test(output),
+      answer: 'set sweets to 50\nset children to 8\nsay "Each child gets {quotient of sweets and children} sweets."\nsay "{remainder of sweets and children} are left."',
+    },
+  ],
+};

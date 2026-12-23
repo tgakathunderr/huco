@@ -2,7 +2,7 @@
 
 **A real programming language that anyone can understand, learn and write.**
 
-**[Try it in your browser](https://tgakathunderr.github.io/huco/)** · **[Take the first lesson](https://tgakathunderr.github.io/huco/learn.html)** · [Download it](#getting-started) · [Read the spec](spec/)
+**[Try it in your browser](https://tgakathunderr.github.io/huco/)** · **[Take the course](https://tgakathunderr.github.io/huco/course.html)** · [Download it](#getting-started) · [Read the spec](spec/)
 
 ![Reading a HUCO program out loud, then running it](docs/demo.gif)
 
@@ -294,7 +294,8 @@ All 30 example programs run natively with exactly the interpreter's output, and 
 | [`spec/`](spec/) | The language specification and the 30 example programs. Where the spec and the research differ, the spec wins. |
 | [`research/`](research/HUCO_Research.md) | Design rationale, related languages, the roadmap and its risks |
 | [`compiler/`](compiler/) | The `huco` tool: lexer, parser, type checker, interpreter, native and GPU backends, standard library, formatter, language server and package manager |
-| [`site/`](site/) | The playground and the first lesson; `compiler/playground/` is HUCO built for them |
+| [`site/`](site/) | The playground, the first lesson and the course; `compiler/playground/` is HUCO built for them |
+| [`course/`](course/) | How the course's videos are made |
 | [`editors/vscode/`](editors/vscode/) | The VS Code extension |
 | [`benchmarks/`](benchmarks/) | Benchmark programs in HUCO, their Rust references, and the runner |
 | [`examples/`](examples/) | Larger programs: the to-do web service |

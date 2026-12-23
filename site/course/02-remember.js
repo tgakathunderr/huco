@@ -1,0 +1,55 @@
+// Chapter 2. See 01-say.js, and course/README.md for how a chapter is written.
+const said = (output) => output.split('\n').filter(Boolean).length;
+
+export default {
+  id: '02-remember',
+  title: 'Remember something',
+  beats: [
+    { say: 'Computers are fast. But they forget everything you don\'t give a name.', do: [{ swap: 'set pet to "Biscuit"' }] },
+    { say: 'So give it a name. Now the computer remembers Biscuit, and calls it pet.', do: [{ at: 'remembers', keep: [['pet', 'Biscuit']] }] },
+    { say: 'This is chapter two. We\'ll teach the computer to remember.', do: [{ card: ['Chapter 2', 'Remember something'] }] },
+    { say: 'Read it with me. Set, then a name that you choose. Then to, and then the value.', do: [{ card: null }, { at: 'Set, then', spot: 'set' }, { at: 'a name that', spot: 'pet' }, { at: 'the value', spot: '"Biscuit"' }] },
+    { say: 'To use it, write the name in curly brackets, inside the quotes.', do: [{ spot: null }, { type: 'set pet to "Biscuit"\nsay "{pet} is asleep."' }, { spot: '{pet}' }] },
+    { say: 'When the program runs, the computer puts the value there.', do: [{ spot: null }, { keep: [['pet', 'Biscuit']] }, { run: ['Biscuit is asleep.'] }] },
+    { say: 'What if you forget the brackets? Then it\'s only a word, like any other.', do: [{ at: 'forget', type: 'set pet to "Biscuit"\nsay "pet is asleep."' }, { at: 'only a word', run: ['pet is asleep.'] }] },
+    { say: 'Once something has a name, you can use it as often as you like.', do: [{ swap: 'set pet to "Biscuit"\nsay "{pet} is asleep."\nsay "Good night, {pet}."\nsay "{pet} snores."' }, { keep: [['pet', 'Biscuit']] }, { at: 'as often', run: ['Biscuit is asleep.', 'Good night, Biscuit.', 'Biscuit snores.'] }] },
+    { say: 'Now somebody else wants your program, and their pet is called Momo. You change one word, and every line is right.', do: [{ at: 'You change', type: 'set pet to "Momo"\nsay "{pet} is asleep."\nsay "Good night, {pet}."\nsay "{pet} snores."' }, { keep: [['pet', 'Momo']] }, { run: ['Momo is asleep.', 'Good night, Momo.', 'Momo snores.'] }] },
+    { say: 'A value can also change while the program runs. That\'s why programmers call these names variables.', do: [{ swap: 'set mood to "sleepy"\nsay "Momo is {mood}."\nset mood to "hungry"\nsay "Momo is {mood}."' }] },
+    { say: 'Watch the note. First sleepy. Then hungry. The old value is gone.', do: [{ keep: [['mood', 'sleepy']] }, { at: 'First sleepy', run: ['Momo is sleepy.', 'Momo is hungry.'], keeps: [[['mood', 'hungry']]] }] },
+    { say: 'And if you misspell a name? HUCO notices before the program even starts, and guesses what you meant.', do: [{ swap: 'set pet to "Momo"\nsay "{pte} is asleep."' }, { at: 'HUCO notices', problem: 'pte', help: 'Did you mean `pet`?' }] },
+    { say: 'Some things should never change. A birthday, for example. For those, write let and be, instead of set and to.', do: [{ swap: 'let birthday be "4 May"' }, { at: 'write let', spot: 'let' }, { at: 'and be', spot: 'be ' }, { at: 'instead', spot: null }] },
+    { say: 'If you change it by accident, further down, HUCO stops you.', do: [{ type: 'let birthday be "4 May"\nset birthday to "5 May"' }, { at: 'HUCO stops', problem: 'birthday', line: 2, help: 'Make it with `set` if it needs to change.' }] },
+    { say: 'One last tip. Choose names that say what they mean. Next year, you will thank yourself.', do: [{ swap: 'set x to "fish"\nset favourite-food to "fish"' }, { at: 'say what they mean', spot: 'favourite-food' }] },
+    { say: 'So, set gives a value a name. Curly brackets put the value into a sentence. And you change it in one place.', do: [{ spot: null }, { swap: 'set pet to "Momo"\nsay "{pet} is asleep."' }, { at: 'Curly brackets', spot: '{pet}' }, { at: 'one place', spot: '"Momo"' }] },
+    { say: 'Your turn. After that, your program will ask a question, and listen to the answer.', do: [{ card: ['Next: Ask a question', 'Your turn'] }] },
+  ],
+  steps: [
+    {
+      title: 'A pet of your own',
+      text: ['`set` gives a value a name. `{pet}` puts the value into a sentence.'],
+      source: 'set pet to "Biscuit"\nsay "{pet} is asleep."\nsay "Good night, {pet}."',
+      task: 'Give the pet another name. You only need to change one place.',
+      hint: 'Change the word between the quotes on the first line.',
+      done: ({ output }) => said(output) >= 2 && !/biscuit/i.test(output),
+      answer: 'set pet to "Momo"\nsay "{pet} is asleep."\nsay "Good night, {pet}."',
+    },
+    {
+      title: 'Remember two things',
+      text: ['A program can remember as much as you like, as long as every value has its own name.'],
+      source: 'set pet to "Momo"\nsay "{pet} is hungry."',
+      task: 'Give a food a name too, and say what the pet eats, using both names in one sentence.',
+      hint: 'Add `set food to "fish"`, then a sentence with `{pet}` and `{food}` in it.',
+      done: ({ source, output }) => (source.match(/^\s*(set|let)/gm) ?? []).length >= 2 && /say "[^"\n]*\{[^"\n]*\{/.test(source) && said(output) >= 1,
+      answer: 'set pet to "Momo"\nsay "{pet} is hungry."\nset food to "fish"\nsay "{pet} eats {food}."',
+    },
+    {
+      title: 'Find what is wrong',
+      text: ['Two things are wrong here: a name is misspelled, and something that never changes is changed.'],
+      source: 'let city be "Paris"\nset weather to "sunny"\nsay "It is {wether} in {city}."\nset city to "Rome"\nsay "It is {weather} in {city}."',
+      task: 'Make it run. It should talk about both Paris and Rome.',
+      hint: 'HUCO tells you the right spelling. And a value that changes is made with `set … to`.',
+      done: ({ output }) => /paris[\s\S]*rome/i.test(output),
+      answer: 'set city to "Paris"\nset weather to "sunny"\nsay "It is {weather} in {city}."\nset city to "Rome"\nsay "It is {weather} in {city}."',
+    },
+  ],
+};

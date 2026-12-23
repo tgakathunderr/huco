@@ -2,6 +2,12 @@
 
 All notable changes to HUCO. Versions follow [Semantic Versioning](https://semver.org); while HUCO is in alpha, any release may change the language.
 
+## Unreleased
+
+### Learn it
+
+- **[A course](https://tgakathunderr.github.io/huco/course.html)** in 25 chapters, from the first sentence to a web service. Each has a short animated video, spoken by [Melfield](https://melfield.unikai.in), and three programs to change in the browser. The site's tests run every program in it ([course/](course/)).
+
 ## 1.0.0-alpha.2 (2026-12-22)
 
 HUCO for people who have never programmed.

@@ -1,0 +1,52 @@
+// Chapter 1. `say` is spoken and shown as a caption; `voice` replaces it where the
+// voice needs another spelling. An action starts at the words in `at`.
+export default {
+  id: '01-say',
+  title: 'Say something',
+  beats: [
+    { say: 'This is a computer program. All of it.', do: [{ swap: 'say "Hello!"' }] },
+    { say: 'You can already read it. Say hello. So let\'s run it.', do: [{ at: 'run it', run: ['Hello!'] }] },
+    { say: 'That\'s HUCO. A real programming language, where the code is plain English.', voice: 'That\'s hyooko. A real programming language, where the code is plain English.', do: [{ card: ['Chapter 1', 'Say something'] }] },
+    { say: 'Let\'s look closer. The first word, say, tells the computer what to do.', do: [{ card: null }, { at: 'The first word', spot: 'say' }] },
+    { say: 'The part between the quotes is what to say. The computer shows it exactly as you wrote it.', do: [{ spot: '"Hello!"' }] },
+    { say: 'So if you change the words inside the quotes, you change what the computer says.', do: [{ spot: null }, { at: 'change the words', type: 'say "Good morning!"' }, { at: 'computer says', run: ['Good morning!'] }] },
+    { say: 'It won\'t fix your spelling. It won\'t judge it, either.', do: [{ type: 'say "Good mroning!"' }, { at: 'judge', run: ['Good mroning!'] }] },
+    { say: 'One sentence is a program. So are four.', do: [{ at: 'So are four', swap: 'say "Three"\nsay "Two"\nsay "One"\nsay "Lift off!"' }] },
+    { say: 'The computer starts at the top and goes down, one line at a time. Always.', do: [{ at: 'at the top', run: ['Three', 'Two', 'One', 'Lift off!'] }] },
+    { say: 'So the order matters. Move one line, and we have a problem.', do: [{ at: 'Move one line', swap: 'say "Lift off!"\nsay "Three"\nsay "Two"\nsay "One"' }, { at: 'problem', run: ['Lift off!', 'Three', 'Two', 'One'] }] },
+    { say: 'And when you make a mistake? Everybody does. Say you write print, instead of say.', do: [{ at: 'Say you write', swap: 'print "Hello!"' }] },
+    { say: 'HUCO doesn\'t guess. It points at the word, and tells you what to write instead.', voice: 'Hyooko doesn\'t guess. It points at the word, and tells you what to write instead.', do: [{ problem: 'print', help: 'To show something, write `say …`.' }] },
+    { say: 'So you fix the word, and it runs.', do: [{ type: 'say "Hello!"' }, { at: 'it runs', run: ['Hello!'] }] },
+    { say: 'That\'s your first program. Write say, put your words in quotes, and the computer does it, from top to bottom.', do: [{ at: 'Write say', spot: 'say' }, { at: 'put your words', spot: '"Hello!"' }, { at: 'and the computer', spot: null }] },
+    { say: 'Now it\'s your turn. Make it say your name. Then come back, and we\'ll teach it to remember things.', do: [{ at: 'Make it', type: 'say "Hello!"\nsay "I am …"' }, { at: 'Then come back', card: ['Next: Remember something', 'Your turn'] }] },
+  ],
+  steps: [
+    {
+      title: 'Say your name',
+      text: ['This is the program from the video. Press **Run**, then change it.'],
+      source: 'say "Hello!"',
+      task: 'Make it say your own name on a second line.',
+      hint: 'Add another `say` sentence under the first one.',
+      done: ({ output }) => output.split('\n').filter(Boolean).length >= 2,
+      answer: 'say "Hello!"\nsay "I am Ada."',
+    },
+    {
+      title: 'Put it in order',
+      text: ['The computer goes from top to bottom, so this rocket leaves too early.'],
+      source: 'say "Lift off!"\nsay "Three"\nsay "Two"\nsay "One"',
+      task: 'Move the lines, so it counts down first.',
+      hint: '`say "Lift off!"` belongs at the very end.',
+      done: ({ output }) => /three\s+two\s+one\s+lift off/i.test(output),
+      answer: 'say "Three"\nsay "Two"\nsay "One"\nsay "Lift off!"',
+    },
+    {
+      title: 'Fix the mistakes',
+      text: ['This program has two mistakes. HUCO marks one at a time, and says what to write instead.'],
+      source: 'print "Good morning!"\nsay "Did you sleep well?',
+      task: 'Fix both, and run it.',
+      hint: 'The first line needs another first word. The second line needs a quote at the end.',
+      done: ({ output }) => /good morning/i.test(output) && /sleep well/i.test(output),
+      answer: 'say "Good morning!"\nsay "Did you sleep well?"',
+    },
+  ],
+};
